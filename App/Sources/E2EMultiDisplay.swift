@@ -237,6 +237,7 @@ enum E2EMultiDisplay {
         }
         await effects(frozen)
         await textAndToolbar(frozen)
+        loupeUsesDisplayScale(frozen)
         await sparseAndScale()
         await coordinatorFullscreen()
         await E2ELastRegion.run()
@@ -388,6 +389,33 @@ enum E2EMultiDisplay {
         bar.closePopover()
         let restored = await E2E.until { surface.window.firstResponder === view }
         E2E.record("multidisplay-style-restores-responder-\(tag)", restored)
+    }
+
+    /// On a desktop with a 1x and a 2x display, the renderer uses scale 2 during selection. The loupe on the 1x display
+    /// must still count the pixels of that display, so its position label uses each display's own scale.
+    private static func loupeUsesDisplayScale(_ frozen: [FrozenScreen]) {
+        var settings = AppSettings(); settings.options.showMagnifier = true
+        let controller = OverlayController(frozen: frozen, mode: .rectangle, preset: nil, settings: settings,
+                                           onStyles: { _ in }, completion: { _ in })
+        controller.show()
+        defer { controller.session?.cancel() }
+        guard let session = controller.session, Set(session.renderer.source.tiles.map(\.scale)).count > 1 else {
+            E2E.record("multidisplay-loupe-mixed-scale-fixture", false); return
+        }
+        let offset = CGPoint(x: 101, y: 67)
+        for surface in controller.e2eSurfaces {
+            let viewport = surface.view.viewport
+            guard let tile = session.renderer.source.tiles.first(where: { $0.rect == viewport }) else {
+                E2E.record("multidisplay-loupe-tile", false, ["viewport": NSStringFromRect(viewport)]); continue
+            }
+            event(.mouseMoved, CGPoint(x: viewport.minX + offset.x, y: viewport.minY + offset.y), from: surface)
+            let loupe = surface.view.e2eLoupe
+            let expected = " X: \(Int(offset.x * tile.scale))  Y: \(Int(offset.y * tile.scale)) "
+            E2E.record("multidisplay-loupe-counts-display-pixels-\(Int(tile.scale))x",
+                       loupe.visible && loupe.label == expected && loupe.source == CGSize(width: ChromeView.n, height: ChromeView.n),
+                       ["label": loupe.label, "expected": expected, "displayScale": tile.scale,
+                        "rendererScale": session.renderer.scale, "source": NSStringFromSize(loupe.source)])
+        }
     }
 
     private static func sparseAndScale() async {
