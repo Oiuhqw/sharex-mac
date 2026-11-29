@@ -44,7 +44,7 @@ Other recording apps can capture the editor before redaction is complete. The ap
 
 ## Verification
 
-The [0.1.6 verification report](reviews/capture-0.1.6/capture-polish-verification.md) contains the diagnostic source and exact native results of that version. The [performance assessment](reviews/capture-0.1.6/performance-finalization.md) explains the measured CPU and RAM costs without claiming an unmeasured speedup. The `macOS` workflow runs script tests, the core suite, AddressSanitizer, baseline app E2E, shortcut recovery, two virtual-display layouts, Release checks, and memory ownership checks.
+The [0.1.6 verification report](reviews/capture-0.1.6/capture-polish-verification.md) contains the diagnostic source and exact native results of that version. The [performance assessment](reviews/capture-0.1.6/performance-finalization.md) explains the measured CPU and RAM costs without claiming an unmeasured speedup. The `Checks` workflow runs on every push on Linux: both package suites, the script tests, and the storage and capture service on stand-ins. The `macOS` workflow runs script tests, the core suite, AddressSanitizer, baseline app E2E, shortcut recovery, two virtual-display layouts, Release checks, and memory ownership checks.
 
 The virtual helper creates two 1280 by 800 logical displays at 1x and 2x. Horizontal and vertical layouts include negative origins. Frozen tiles use deterministic fixture pixels on real `NSScreen` geometry. Actual ScreenCaptureKit window images cross-check editor projection and effects. Clipboard and PNG checks inspect delivered images. Layout mutation checks cover Last Region during the countdown and after freezing.
 

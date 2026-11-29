@@ -5,7 +5,7 @@ Use this procedure after the source changes pass native validation and independe
 ## Validate the release branch
 
 1. Update the version and build in `project.yml`. Update README, INSTALL, the user guide, the product brief, the implementation plan, and the review index. Preserve historical reports.
-2. Push while workflows are disabled. Confirm that the remote branch contains the intended commit.
+2. Push while `macOS` and `DMG` are disabled. The `Checks` workflow runs on the push and must pass. Confirm that the remote branch contains the intended commit.
 3. Enable `macOS` and dispatch the full native suite at that branch. Replace `RELEASE_BRANCH` with the branch name.
 
    ```sh

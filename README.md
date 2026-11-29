@@ -105,6 +105,8 @@ The strict metrics validator checks 28 timing series, six paired renderer cases,
 
 The main validation workflow packages only after its validation job succeeds. The separate release procedure requires a verified merge before the DMG workflow runs. Debug, performance, and packaged executables must contain exactly arm64. Package checks verify the icon and signature, reject E2E code and private virtual-display APIs, and run launch and installation smoke checks.
 
+The `Checks` workflow runs on every push on a Linux runner. It runs both package test suites, the script tests, and the storage and capture service with stand-ins for the Apple frameworks. It cannot build the app.
+
 The owner keeps the `macOS` and `DMG` workflows disabled between validation sessions. See [Build and publish a release](docs/RELEASING.md) for free standard-runner validation, draft uploads, package checks, and publication.
 
 The earlier 47-unit security audit covers `e8f9596`. It is not a security audit of any later version. No full fuzz campaign has run. The core tests include deterministic property tests. See the [review index](reviews/README.md) for the scope of each report.
@@ -150,7 +152,7 @@ tccutil reset ScreenCapture com.sharexmac.ShareX
 | `Packages/ShareXAgent/` | Agent protocol, local transport, CLI, MCP, setup helpers, and tests. |
 | `App/Sources/` | AppKit windows, ScreenCaptureKit adapters, the shared editor session, native display tiles, rendering, output, and settings UI. |
 | `project.yml` | XcodeGen project and pinned KeyboardShortcuts 3.1.0 dependency. |
-| `scripts/` | Build, packaging, validation, and the external test-only virtual-display helper. |
+| `scripts/` | Build, packaging, validation, the Linux service check, and the external test-only virtual-display helper. |
 | `reviews/` | Revision-specific review and validation evidence. |
 
 ## Earlier versions

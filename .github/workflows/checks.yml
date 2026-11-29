@@ -1,0 +1,48 @@
+# Runs on every push. It needs no Mac, so it finishes in a few minutes. The macOS workflows stay manual.
+# It cannot build the app. It tests the code that compiles on Linux: the two packages, the validation scripts,
+# and the storage and capture service with stand-ins for the Apple frameworks.
+name: Checks
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    name: Swift packages and agent service
+    runs-on: ubuntu-24.04
+    # swift:6.0, pinned by digest.
+    container: swift@sha256:e6aab687b7ec16a68abcf485c6bca8afd481e33fb9c8bd9e74e7abffded12bc4
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Core package tests
+        run: swift test --package-path Packages/ShareXCore
+
+      - name: Agent package tests
+        run: swift test --package-path Packages/ShareXAgent
+
+      - name: Storage and capture service on Linux stand-ins
+        run: bash scripts/linux-service-check/run.sh
+
+  scripts:
+    name: Validation script tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts/tests
