@@ -189,6 +189,48 @@ class NestedFrameTests(unittest.TestCase):
         self.assertLess(len(frame), 65_536)
 
 
+class CaptionTests(unittest.TestCase):
+    def session(self, *markers):
+        return {"startedAt": 1000.0, "markers": [{"timestamp": 1000.0 + offset, "label": label, **({"outcome": outcome} if outcome else {})}
+                                                 for offset, label, outcome in markers]}
+
+    def test_a_caption_file_parses_into_cues(self):
+        text = "1\n00:00:01,250 --> 00:00:03,000\nOpen the login page\n\n2\n01:02:03,004 --> 01:02:08,004\nLine one\nLine two [failed]\n"
+        self.assertEqual(DRIVER.parse_srt(text), [
+            {"start": 1.25, "end": 3.0, "text": "Open the login page"},
+            {"start": 3723.004, "end": 3728.004, "text": "Line one\nLine two [failed]"}])
+
+    def test_a_malformed_caption_file_fails(self):
+        good = "1\n00:00:01,250 --> 00:00:03,000\nStep\n"
+        for text in (good[:-1], good + "\n", good.replace("\n", "\r\n"), good.replace("1\n", "2\n", 1), good.replace(" --> ", " -> "),
+                     good.replace("01,250", "01.250"), good.replace("00:00:01,250", "0:00:01,250"), "1\n00:00:01,250 --> 00:00:03,000\n",
+                     good + "\n3\n00:00:04,000 --> 00:00:05,000\nOut of order\n", ""):
+            with self.subTest(text=text), self.assertRaises(DRIVER.Failure):
+                DRIVER.parse_srt(text)
+
+    def test_each_marker_inside_the_video_has_one_caption(self):
+        session = self.session((3, "Submit", "failed"), (1.25, "Open", None), (-2, "Early", None), (10, "At the end", None), (30, "Late", None))
+        self.assertEqual(DRIVER.expected_captions(session, 10.0), [
+            {"start": 0.0, "end": 1.25, "text": "Early"}, {"start": 1.25, "end": 3.0, "text": "Open"},
+            {"start": 3.0, "end": 8.0, "text": "Submit [failed]"}])
+        self.assertEqual(DRIVER.expected_captions(self.session((30, "Late", None)), 10.0), [])
+
+    def test_markers_at_the_same_time_keep_their_order_and_share_the_screen(self):
+        session = self.session((2, "Second", None), (2, "Third", None), (1, "First", None))
+        self.assertEqual(DRIVER.expected_captions(session, 4.5), [
+            {"start": 1.0, "end": 2.0, "text": "First"}, {"start": 2.0, "end": 4.5, "text": "Second"},
+            {"start": 2.0, "end": 4.5, "text": "Third"}])
+
+    def test_captions_match_only_the_expected_text_and_times(self):
+        expected = [{"start": 1.25, "end": 3.0, "text": "Open"}]
+        self.assertTrue(DRIVER.captions_match([{"start": 1.251, "end": 2.999, "text": "Open"}], expected))
+        for cues in ([], expected * 2, [{"start": 1.25, "end": 3.0, "text": "Other"}], [{"start": 1.3, "end": 3.0, "text": "Open"}],
+                     [{"start": 1.25, "end": 3.5, "text": "Open"}]):
+            with self.subTest(cues=cues):
+                self.assertFalse(DRIVER.captions_match(cues, expected))
+        self.assertFalse(DRIVER.captions_match([{"start": 2.0, "end": 2.0, "text": "Open"}], [{"start": 2.0, "end": 2.0, "text": "Open"}]))
+
+
 class FixtureGeometry(unittest.TestCase):
     def setUp(self):
         self.fixture = {"windowBounds": {"X": -1760, "Y": 160, "Width": 640, "Height": 480},
@@ -219,6 +261,13 @@ class GeometryTests(FixtureGeometry):
         self.assertEqual((result["width"], result["height"]), (1280, 960))
         self.assertAlmostEqual(result["anchors"][0]["x"], 0.3)
         self.assertAlmostEqual(result["anchors"][3]["y"], 0.7)
+
+    def test_window_placement_is_local_to_the_display(self):
+        self.assertEqual(DRIVER.window_placement(self.fixture), {"x": 160, "y": 160, "width": 640, "height": 480})
+
+    def test_area_capture_expects_the_same_picture_as_the_window(self):
+        self.assertEqual(self.expectation("area"), self.expectation("window"))
+        self.assertEqual(self.expectation("area", "recording"), self.expectation("window", "recording"))
 
     def test_video_preserves_aspect_ratio_and_even_output_dimensions(self):
         target = {"widthPoints": 3024, "heightPoints": 1964, "pixelScale": 2}

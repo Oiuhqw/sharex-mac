@@ -137,6 +137,21 @@ private final class AccessibilityDriver {
         }
     }
 
+    /// One click of the real left mouse button at a point in global screen coordinates.
+    func click(_ point: CGPoint) throws {
+        guard CGPreflightPostEventAccess() else { throw GateError.blocked("Event posting permission is missing for a mouse click.") }
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp]
+        let events = types.compactMap {
+            CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: point, mouseButton: .left)
+        }
+        guard events.count == types.count else { throw GateError.failed("Could not create the mouse click events.") }
+        for event in events {
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.post(tap: .cghidEventTap)
+        }
+    }
+
     func press(_ target: AXUIElement, select: Bool = false) throws {
         reveal(target)
         let path = ancestors(target)
@@ -174,16 +189,7 @@ private final class AccessibilityDriver {
                   let hit, ancestors(hit).contains(where: { CFEqual($0, row) }) else {
                 throw GateError.failed("The requested row is not the pointer target. \(diagnostic)")
             }
-            let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp]
-            let events = types.compactMap {
-                CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: point, mouseButton: .left)
-            }
-            guard events.count == types.count else { throw GateError.failed("Could not create row selection events.") }
-            for event in events {
-                event.flags = []
-                event.setIntegerValueField(.mouseEventClickState, value: 1)
-                event.post(tap: .cghidEventTap)
-            }
+            try click(point)
             repeat {
                 RunLoop.current.run(until: min(Date().addingTimeInterval(0.1), deadline))
                 if (value(row, "AXSelected") as? NSNumber)?.boolValue == true { return }
@@ -322,6 +328,10 @@ private enum Main {
                 case "close-window":
                     guard let title = options["--title"] else { throw GateError.failed("--title is required.") }
                     try ax.closeWindow(title)
+                case "click":
+                    guard let x = options["--x"].flatMap(Double.init), let y = options["--y"].flatMap(Double.init),
+                          x.isFinite, y.isFinite else { throw GateError.failed("--x and --y must be finite screen coordinates.") }
+                    try ax.click(CGPoint(x: x, y: y))
                 default: throw GateError.failed("Unknown action \(action).")
                 }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.15))

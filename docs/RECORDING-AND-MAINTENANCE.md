@@ -13,7 +13,7 @@ These controls are in the development source. They are not included in the downl
 
 You can close and reopen the recording window while capture runs. The window shows elapsed time and any error. Capture is silent H.264 MP4 at 30 fps. The default limits are 30 minutes, 2 GiB, and 3840 by 2160 pixels. ShareX keeps 256 MiB of disk reserve.
 
-Manual recording works while local agent access is off. Only one recording can run at a time. An agent cannot stop a manual recording, add markers to it, or attach screenshots to it. This ownership remains in the saved manifest after restart. A person can stop either kind of recording from ShareX.
+Manual recording works while local agent access is off. A manual recording runs alone. You cannot start one while an agent records, and an agent cannot start a recording while you record. Agents can run up to four recordings together. An agent cannot stop a manual recording, add markers to it, or attach screenshots to it. This ownership remains in the saved manifest after restart. A person can stop either kind of recording from ShareX. The stop action stops every active recording.
 
 Recordings and manifests remain in `~/Library/Application Support/ShareX/AgentSessions`. If capture fails, ShareX preserves the available evidence and shows its folder. An incomplete file is not a verified movie.
 

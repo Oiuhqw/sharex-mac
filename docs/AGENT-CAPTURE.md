@@ -84,6 +84,51 @@ For a display region, add `--region x,y,width,height`. These coordinates are log
 ~/.local/bin/sharex screenshot --target "$TARGET" --region 100,80,800,600
 ```
 
+## Record a click-through
+
+These functions are in the development source. They are not in the downloadable 0.2.1 package.
+
+ShareX records the screen. It does not click or type. Give the agent a second tool for that work, such as a browser driver for a web application or a device driver for a simulator. The agent uses the two tools together.
+
+1. Open the application in a visible window on the Mac.
+2. List the targets. A window target gives `display` and `displayRegion`.
+3. Start the recording with `display` as the target and `displayRegion` as the region.
+4. Add a marker before each step. Then do the step with the other tool.
+5. Stop the recording in the cleanup of the run.
+
+```sh
+~/.local/bin/sharex targets list
+SCREEN='display-value-of-the-window'
+~/.local/bin/sharex recording start --target "$SCREEN" --region 60,40,1280,800
+~/.local/bin/sharex session mark --session "$SESSION" --label 'Open the login page'
+~/.local/bin/sharex session mark --session "$SESSION" --label 'Sign in' --outcome passed
+~/.local/bin/sharex recording stop --session "$SESSION"
+```
+
+### Record the display region, not the window
+
+`display` is the token of the display that holds the largest part of the window. `displayRegion` is the rectangle that the window covers on that display, as a `region` value in whole points. ShareX reads the window position when it lists the targets. If the window moves, list the targets again before the next recording.
+
+A window target records that window only. Menus, pop-ups, file dialogs, and new windows are other windows, so the video does not show them. A window resize also stops a window recording, and that recording fails. A display region shows what a person sees in that rectangle, and a window resize does not stop it. Other windows that cover the rectangle appear in the video, so keep the application window in front. To include a menu that opens outside the window, make the region larger, or record the display.
+
+### Markers become captions
+
+When a recording completes, ShareX writes `capture.srt` next to `capture.mp4`. The file has one caption for each marker that the agent added during the video. A caption shows the label and the outcome, for example `Sign in [passed]`. It stays for 5 seconds, or until the next marker or the end of the video. The recording artifact gives the file in `captionsPath`.
+
+VLC, IINA, and mpv load a caption file that has the name of the video. QuickTime Player does not. A recording with no marker in its video has no caption file. A marker that arrives after the stop is in the manifest only.
+
+### Show the clicks
+
+A browser driver or a device driver sends its clicks to the application directly. The real mouse pointer does not move, and ShareX cannot see those clicks. Let the driver show them. Highlight the element in the page before the click, or turn on the touch indicators of the simulator. Add a marker that names the step.
+
+For clicks of the real mouse, add `--include-cursor` and `--show-clicks` to `recording start`. In MCP, set `includeCursor` and `showClicks`. macOS then draws the pointer and a ring at each click. `showClicks` needs macOS 15 or later. On macOS 14 the start returns `invalid_request`.
+
+### Record more than one run
+
+Up to four agent recordings can run at one time. `capabilities` gives the limit in `limits.maxConcurrentRecordings` and the active recordings in `activeSessionIDs`, oldest first. A start above the limit returns `busy`, and the message lists the active sessions. Each recording has its own session, markers, limits, and files.
+
+A manual recording runs alone. While a person records, an agent start returns `busy`. While an agent records, a person cannot start a manual recording. The stop action in the ShareX menu stops every active recording.
+
 ## Retry a request
 
 For a retryable mutation, generate a UUID and pass it with `--request-id`. After a lost connection, retry with the same request ID and the same arguments. ShareX returns the stored result and does not do the work twice. If you reuse the ID with different arguments while ShareX keeps the request record, ShareX returns `request_conflict`.
@@ -112,13 +157,13 @@ The app saves evidence in private session directories. `capabilities` reports th
 
 Start returns after the writer accepts the first complete frame. Stop waits for finalization and validation before returning a completed movie. Check `state` and artifact states as well as the command's `ok` field. A successful status query can describe a failed or interrupted recording.
 
-One recording can run at a time. In the development source, this slot is shared with manual recording. Agents can add screenshots and markers to agent sessions. Agent stop, marker, and screenshot-attachment commands return `permission_denied` for a manual session, including after restart. Video defaults to 30 frames per second and a 30-minute limit. Requests can set up to two hours and two GiB. Output fits within 3840 by 2160 pixels with even dimensions and a preserved aspect ratio. The recorder reserves disk space and drops frames under encoder pressure instead of growing its queue. Status reports accepted and dropped frame counts.
+In version 0.2.1, one recording can run at a time. In the development source, up to four agent recordings can run at one time, and a manual recording runs alone. See [Record more than one run](#record-more-than-one-run). Agents can add screenshots and markers to agent sessions. Agent stop, marker, and screenshot-attachment commands return `permission_denied` for a manual session, including after restart. Video defaults to 30 frames per second and a 30-minute limit. Requests can set up to two hours and two GiB. Output fits within 3840 by 2160 pixels with even dimensions and a preserved aspect ratio. The recorder reserves disk space and drops frames under encoder pressure instead of growing its queue. Status reports accepted and dropped frame counts.
 
 A recording session also reports `longestSourceGapSeconds`. This is the longest time in which macOS delivered no new frame after the recording started. macOS delivers a frame only when the screen content changes, so a still screen gives a long value. A visible pause in a video of moving content has one of two causes. If the pause is as long as `longestSourceGapSeconds`, macOS delivered no frame, and the recorder lost none. If the pause is longer and `droppedFrames` is above zero, the recorder dropped frames under encoder pressure.
 
 The app stops on target loss, resize, display geometry change, or scale change. Window movement is allowed. It does not switch to a different target. After an app crash or forced quit, unfinished sessions become interrupted. Partial files do not become completed artifacts.
 
-Agent capture does not open the annotation editor, copy to the clipboard, activate the captured app, or change interactive capture preferences. Audio, pause/resume, GIF, multiple simultaneous recordings, uploads, and remote access are outside this version.
+Agent capture does not open the annotation editor, copy to the clipboard, activate the captured app, or change interactive capture preferences. Agent capture does not click or type in other applications. Audio, pause/resume, GIF, uploads, and remote access are outside this version. Multiple simultaneous recordings are in the development source only.
 
 ## Manage stored captures
 
@@ -154,7 +199,7 @@ If a session folder has the wrong mode, the wrong owner, or a bad manifest, Shar
 | `disabled` | Enable local agent access in ShareX Settings. |
 | `permission_denied` | Grant ShareX Screen Recording permission, then reopen it if required. Then retry with the request ID that `retry` names. |
 | `target_not_found` or `target_changed` | List targets again and select the intended source. |
-| `busy` | Wait for the active recording to end, or stop it. Then retry with the same request ID. |
+| `busy` | The limit of recordings at one time is reached, or a person is recording. Wait for a recording to end, or stop one. Then retry with the same request ID. |
 | `request_conflict` | Use the original arguments for a retry, or generate a new request ID for new work. If the message says that the request ID already created a session, the stored result is gone. Use a new request ID. |
 | `limit_reached` | Read the message. For the session limit, delete old captures in **Settings > Agents**, or delete session folders yourself. Then retry. You do not need to restart ShareX. For the stored request limit, quit and reopen ShareX, then retry. When ShareX starts, it deletes request records that are older than 7 days. |
 | `disk_full` | Free disk space, then retry with the request ID that `retry` names. |
