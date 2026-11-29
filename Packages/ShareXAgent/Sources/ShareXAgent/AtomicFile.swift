@@ -31,6 +31,7 @@ public enum AtomicFile {
         defer { if linkedTemp { _ = unlinkat(directoryDescriptor, temporaryName, 0) } }
         try handle.write(contentsOf: data)
         try handle.synchronize()
+        try handle.close()
         if replacing {
             guard renameat(directoryDescriptor, temporaryName, directoryDescriptor, targetName) == 0 else {
                 throw AgentFailure(.storageFailed, "Cannot replace the output file.")

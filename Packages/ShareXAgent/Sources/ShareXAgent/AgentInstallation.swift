@@ -70,6 +70,7 @@ public enum AgentInstallation {
             guard let data = try handle.read(upToCount: 16_385), String(decoding: data, as: UTF8.self).hasPrefix("#!/bin/sh\n\(marker)\n") else {
                 throw AgentFailure(.storageFailed, "A different command exists at \(destination.path). Move it before installing ShareX CLI.")
             }
+            try handle.close()
         }
         let temporaryName = ".sharex-\(UUID().uuidString)"
         let descriptor = openat(dirFD, temporaryName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o755)
@@ -79,6 +80,7 @@ public enum AgentInstallation {
         defer { if linkedTemp { _ = unlinkat(dirFD, temporaryName, 0) } }
         try handle.write(contentsOf: Data(wrapper(executable: executable).utf8))
         guard fchmod(descriptor, 0o755) == 0, fsync(descriptor) == 0 else { throw AgentFailure(.storageFailed, "Cannot save the CLI wrapper.") }
+        try handle.close()
         if exists {
             var current = stat()
             guard fstatat(dirFD, "sharex", &current, AT_SYMLINK_NOFOLLOW) == 0, current.st_ino == original.st_ino, current.st_dev == original.st_dev else {
