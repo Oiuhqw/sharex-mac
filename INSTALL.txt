@@ -1,10 +1,10 @@
-ShareX for macOS 0.2.1, build 9
+ShareX for macOS 0.3.0, build 10
 
 Requires macOS 14 or later on Apple Silicon. The app contains arm64 code only.
 Intel Macs are unsupported.
 
 Download ShareX.dmg from the release:
-https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.2.1
+https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.3.0
 
 Open the DMG. Drag ShareX.app to Applications, then open it.
 ShareX appears in the menu bar. Open the camera icon and choose Region.
@@ -37,6 +37,24 @@ ShareX entry from Screen Recording permissions. Add the updated
 The agent access switch in Settings > Agents stops well-behaved agent
 clients only. Any program that runs as your macOS user can turn access
 on and capture the screen. Run only programs that you trust.
+
+Changes in 0.3.0:
+- Choose Record Screen from the menu bar to record a display or window as a
+  silent H.264 MP4 without enabling agent access.
+- Settings > Maintenance can reset Screen Recording permission and quit, or
+  review and safely uninstall this exact app copy while preserving captures.
+- Agents can record click-throughs: window targets report display and
+  displayRegion, session markers become capture.srt captions beside the MP4,
+  and up to four agent recordings can run at one time.
+- capabilities returns activeSessionIDs (replacing activeSessionID).
+- Failed agent replies include a retry field (same_request_id or new_request_id)
+  and distinct error codes (connection_lost, timeout, unavailable).
+- Recordings report longestSourceGapSeconds.
+- Captures automatically retry after brief display layout changes, and the
+  magnifier uses the pixel scale of the display under the pointer.
+- Security, performance, and memory hardening across JSON/UTF-8 validation,
+  descriptor-relative file operations, live blur previews, Smart Eraser,
+  parallel PNG/TIFF export, and recorder lifecycle cleanup.
 
 Changes in 0.2.1:
 - A malformed local message can no longer end the app.
@@ -122,28 +140,3 @@ prompts remain hardware checks. See reviews/README.md in the repository.
 Blur and pixelation do not guarantee that sensitive content cannot be inferred.
 Use a fully opaque filled rectangle and check the exported image before sharing it.
 Other recording apps may capture the editor before redactions are complete.
-
-Development source only
------------------------
-The source branch adds Record Screen and Settings > Maintenance. These controls
-are not part of the downloadable 0.2.1 package. Maintenance can reset this app's
-Screen Recording permission and quit, or review and uninstall this exact copy.
-Both actions preserve screenshots and all AgentSessions evidence. See
-docs/RECORDING-AND-MAINTENANCE.md in the repository before using these controls.
-
-The source branch also changes these behaviors:
-- A capture that meets a display change captures again by itself. It includes
-  every display and shows no error for a change that settles in one second.
-- The magnifier counts the pixels of the display under the pointer when the
-  displays have different scales.
-- A failed agent reply has a retry value, same_request_id or new_request_id.
-  It names the request ID to use when the agent tries again.
-- Agent error codes each name one cause. A lost connection is connection_lost,
-  a late reply is timeout, and an app that cannot be reached is unavailable.
-  These three used the codes interrupted and startup_timeout before.
-- A recording reports longestSourceGapSeconds, the longest time in which macOS
-  delivered no new frame.
-- Agents can record a click-through. A window target gives the display region
-  that it covers, markers become a caption file next to the video, and up to
-  four agent recordings run at one time.
-- capabilities gives the list activeSessionIDs in place of activeSessionID.

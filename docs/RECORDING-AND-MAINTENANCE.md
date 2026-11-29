@@ -1,6 +1,6 @@
 # Record video and maintain ShareX
 
-These controls are in the development source. They are not included in the downloadable 0.2.1 package.
+These controls are available starting in version 0.3.0, build 10.
 
 ## Record a display or window
 

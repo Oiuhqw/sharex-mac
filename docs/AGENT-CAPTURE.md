@@ -1,6 +1,6 @@
 # Capture screenshots and video from agents
 
-This guide describes agent capture in version 0.2.1, build 9. Native validation and client compatibility evidence identify the tested build in the [validation report](AGENT-CAPTURE-VALIDATION.md). The release notes identify the final package and checksum.
+This guide describes agent capture in version 0.3.0, build 10. Native validation and client compatibility evidence identify the tested build in the [validation report](AGENT-CAPTURE-VALIDATION.md). The release notes identify the final package and checksum.
 
 ShareX can save PNG screenshots and silent H.264 MP4 recordings of a display, window, or rectangular display region. Claude Code and Codex use the same capture service through MCP. Scripts can use the command line. The menu-bar app owns each recording, so closing a command or reconnecting an agent does not end it.
 
@@ -86,8 +86,6 @@ For a display region, add `--region x,y,width,height`. These coordinates are log
 
 ## Record a click-through
 
-These functions are in the development source. They are not in the downloadable 0.2.1 package.
-
 ShareX records the screen. It does not click or type. Give the agent a second tool for that work, such as a browser driver for a web application or a device driver for a simulator. The agent uses the two tools together.
 
 1. Open the application in a visible window on the Mac.
@@ -157,13 +155,13 @@ The app saves evidence in private session directories. `capabilities` reports th
 
 Start returns after the writer accepts the first complete frame. Stop waits for finalization and validation before returning a completed movie. Check `state` and artifact states as well as the command's `ok` field. A successful status query can describe a failed or interrupted recording.
 
-In version 0.2.1, one recording can run at a time. In the development source, up to four agent recordings can run at one time, and a manual recording runs alone. See [Record more than one run](#record-more-than-one-run). Agents can add screenshots and markers to agent sessions. Agent stop, marker, and screenshot-attachment commands return `permission_denied` for a manual session, including after restart. Video defaults to 30 frames per second and a 30-minute limit. Requests can set up to two hours and two GiB. Output fits within 3840 by 2160 pixels with even dimensions and a preserved aspect ratio. The recorder reserves disk space and drops frames under encoder pressure instead of growing its queue. Status reports accepted and dropped frame counts.
+Up to four agent recordings can run at one time, and a manual recording runs alone. See [Record more than one run](#record-more-than-one-run). Agents can add screenshots and markers to agent sessions. Agent stop, marker, and screenshot-attachment commands return `permission_denied` for a manual session, including after restart. Video defaults to 30 frames per second and a 30-minute limit. Requests can set up to two hours and two GiB. Output fits within 3840 by 2160 pixels with even dimensions and a preserved aspect ratio. The recorder reserves disk space and drops frames under encoder pressure instead of growing its queue. Status reports accepted and dropped frame counts.
 
 A recording session also reports `longestSourceGapSeconds`. This is the longest time in which macOS delivered no new frame after the recording started. macOS delivers a frame only when the screen content changes, so a still screen gives a long value. A visible pause in a video of moving content has one of two causes. If the pause is as long as `longestSourceGapSeconds`, macOS delivered no frame, and the recorder lost none. If the pause is longer and `droppedFrames` is above zero, the recorder dropped frames under encoder pressure.
 
 The app stops on target loss, resize, display geometry change, or scale change. Window movement is allowed. It does not switch to a different target. After an app crash or forced quit, unfinished sessions become interrupted. Partial files do not become completed artifacts.
 
-Agent capture does not open the annotation editor, copy to the clipboard, activate the captured app, or change interactive capture preferences. Agent capture does not click or type in other applications. Audio, pause/resume, GIF, uploads, and remote access are outside this version. Multiple simultaneous recordings are in the development source only.
+Agent capture does not open the annotation editor, copy to the clipboard, activate the captured app, or change interactive capture preferences. Agent capture does not click or type in other applications. Audio, pause/resume, GIF, uploads, and remote access are outside this version.
 
 ## Manage stored captures
 
