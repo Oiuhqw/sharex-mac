@@ -344,7 +344,8 @@ final class EditorSession: NSObject, NSTextFieldDelegate {
     private func updateDrag(to p: CGPoint, constrain shift: Bool) {
         switch drag {
         case .region: break
-        case .lasso: if lasso?.last != p { lasso?.append(p) }
+        case .lasso:
+            if lasso?.last != p, (lasso?.count ?? 0) < Annotation.maxPenPoints { lasso?.append(p) }
         case .newShape(let id): doc.extendShape(id, to: p, constrain: shift)
         case .move(let id, let last): doc.move(id, by: Offset(from: last, to: p)); drag = .move(id, last: p)
         case .resize(let id, let h, let start): doc.resizeFromDragStart(id, handle: h, by: Offset(from: start, to: p))

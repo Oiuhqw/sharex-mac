@@ -6,13 +6,15 @@ import UniformTypeIdentifiers
 /// destinations that failed: it never duplicates a successful save or replaces a successful clipboard copy.
 @MainActor
 final class ExportDelivery {
-    let encoded: Export.Encoded
+    private let png: Data
+    private var pendingTIFF: Data?
     let folder: String?
     private(set) var copied = false
     private(set) var savedURL: URL?
 
     init(encoded: Export.Encoded, folder: String?) {
-        self.encoded = encoded
+        self.png = encoded.png
+        self.pendingTIFF = encoded.tiff
         self.folder = folder
     }
 
@@ -21,17 +23,21 @@ final class ExportDelivery {
     var hasOutput: Bool { copied || savedURL != nil }
 
     func attempt() async {
-        if !copied {
-            copied = Export.write(encoded)
-            if copied { Perf.stamp("clipboard-ready") }
+        if !copied, let tiff = pendingTIFF {
+            copied = Export.write(Export.Encoded(png: png, tiff: tiff))
+            if copied {
+                // Release the large uncompressed TIFF payload immediately once the clipboard owns it.
+                pendingTIFF = nil
+                Perf.stamp("clipboard-ready")
+            }
         }
         // File export is deliberately independent of the clipboard result.
-        if let folder, savedURL == nil { savedURL = await Export.savePNGData(encoded.png, folder: folder) }
+        if let folder, savedURL == nil { savedURL = await Export.savePNGData(png, folder: folder) }
     }
 
     @discardableResult
     func saveAs(to url: URL) async -> Bool {
-        guard await Export.savePNGData(encoded.png, to: url) else { return false }
+        guard await Export.savePNGData(png, to: url) else { return false }
         savedURL = url
         return true
     }

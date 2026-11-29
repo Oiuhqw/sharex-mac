@@ -13,6 +13,12 @@ actor CaptureSessions {
     private let fileManager = FileManager.default
     private let maximumRequests = 20_000
     private static let metadataLimit = 2_097_152
+    private let jsonEncoder: JSONEncoder = {
+        let value = JSONEncoder()
+        value.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        return value
+    }()
+    private let jsonDecoder = JSONDecoder()
     private var unreadable: Set<UUID> = []
     private var requestCount = 0
     // The session IDs as listed when the root folder had this modification date. A filesystem can store coarse dates,
@@ -102,10 +108,11 @@ actor CaptureSessions {
         guard lstat(directory(request.id).path, &status) != 0 else {
             throw AgentFailure(.requestConflict, "This request ID already created a session. Use a new request ID.")
         }
+        if requestCount >= maximumRequests { pruneExpiredRequests() }
         guard requestCount < maximumRequests else { throw AgentFailure(.limitReached, "The stored request limit is reached. Restart ShareX to remove request records older than 7 days.") }
         // A stop adds no capture data. A refused stop would leave the recorder running on a disk that is almost full.
         if request.operation != .recordingStop { try checkReserve() }
-        let bytes = try encoder().encode(RequestRecord(request: request, response: nil))
+        let bytes = try jsonEncoder.encode(RequestRecord(request: request, response: nil))
         try AtomicFile.create(bytes, at: requestURL(request.id))
         requestCount += 1
     }
@@ -130,7 +137,7 @@ actor CaptureSessions {
             try atomicJSON(RequestRecord(request: request, response: response), to: requestURL(request.id))
         } else {
             guard unlink(requestURL(request.id).path) == 0 || errno == ENOENT else { throw storageError("Cannot discard the request record") }
-            requestCount -= 1
+            requestCount = max(0, requestCount - 1)
         }
         return response
     }
@@ -172,37 +179,71 @@ actor CaptureSessions {
 
     nonisolated static func publishPNG(_ png: Data, at partial: URL, width: Int, height: Int) throws -> (URL, Int64, String) {
         try AtomicFile.create(png, at: partial)
-        guard let source = CGImageSourceCreateWithURL(partial as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == width, image.height == height else {
+        #if canImport(ImageIO)
+        let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        let decodedOK: Bool = autoreleasepool {
+            guard let source = CGImageSourceCreateWithURL(partial as CFURL, options as CFDictionary),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) else { return false }
+            return image.width == width && image.height == height
+        }
+        #else
+        let decodedOK: Bool = {
+            guard let source = CGImageSourceCreateWithURL(partial as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+            return image.width == width && image.height == height
+        }()
+        #endif
+        guard decodedOK else {
             throw AgentFailure(.captureFailed, "The written PNG could not be decoded at the expected dimensions.")
         }
         return try publish(partial)
     }
 
     nonisolated static func publish(_ partial: URL) throws -> (URL, Int64, String) {
-        let descriptor = open(partial.path, O_RDWR | O_NOFOLLOW)
+        let parent = partial.deletingLastPathComponent()
+        let partialName = partial.lastPathComponent
+        let finalName = "capture.\(partial.pathExtension)"
+        let dirFD = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dirFD >= 0 else { throw AgentFailure(.storageFailed, "Cannot open the artifact directory.") }
+        defer { close(dirFD) }
+        let descriptor = openat(dirFD, partialName, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw AgentFailure(.storageFailed, "Cannot open the completed artifact for synchronization.") }
         defer { close(descriptor) }
-        guard fchmod(descriptor, 0o600) == 0, fsync(descriptor) == 0 else {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == getuid(),
+              info.st_nlink == 1 else {
+            throw AgentFailure(.storageFailed, "The completed artifact must be a single regular file owned by the current user.")
+        }
+        guard fchmod(descriptor, 0o600) == 0, fsync(descriptor) == 0, lseek(descriptor, 0, SEEK_SET) == 0 else {
             throw AgentFailure(.storageFailed, "Cannot synchronize the completed artifact data.")
         }
-        let handle = try FileHandle(forReadingFrom: partial)
-        defer { try? handle.close() }
         var digest = SHA256()
         var size: Int64 = 0
         let started = ProcessInfo.processInfo.systemUptime
-        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
+        var chunk = [UInt8](repeating: 0, count: 262_144)
+        while true {
+            let received = chunk.withUnsafeMutableBytes { posixRead(descriptor, $0.baseAddress, $0.count) }
+            if received == 0 { break }
+            if received < 0 {
+                if errno == EINTR { continue }
+                throw AgentFailure(.storageFailed, "Cannot read the completed artifact for hashing.")
+            }
             guard ProcessInfo.processInfo.systemUptime - started < 120 else {
                 throw AgentFailure(.storageFailed, "Artifact hashing exceeded 120 seconds. The file was not published.")
             }
-            digest.update(data: chunk); size += Int64(chunk.count)
+            chunk.withUnsafeMutableBytes { buffer in
+                digest.update(data: Data(bytesNoCopy: buffer.baseAddress!, count: received, deallocator: .none))
+            }
+            size += Int64(received)
         }
         let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
-        let final = partial.deletingLastPathComponent().appendingPathComponent("capture.\(partial.pathExtension)")
-        // link is an exclusive publish. A pre-existing destination is never replaced.
-        guard link(partial.path, final.path) == 0 else { throw AgentFailure(.storageFailed, "Cannot publish the completed artifact.") }
-        guard unlink(partial.path) == 0 else { throw AgentFailure(.storageFailed, "Cannot retire the partial artifact name.") }
-        try syncDirectory(final.deletingLastPathComponent())
+        let final = parent.appendingPathComponent(finalName)
+        // linkat is an exclusive publish. A pre-existing destination is never replaced.
+        guard linkat(dirFD, partialName, dirFD, finalName, 0) == 0 else { throw AgentFailure(.storageFailed, "Cannot publish the completed artifact.") }
+        guard unlinkat(dirFD, partialName, 0) == 0 else { throw AgentFailure(.storageFailed, "Cannot retire the partial artifact name.") }
+        guard fsync(dirFD) == 0 else { throw AgentFailure(.storageFailed, "Cannot synchronize the capture directory.") }
         return (final, size, hash)
     }
 
@@ -211,6 +252,18 @@ actor CaptureSessions {
         let url = video.deletingLastPathComponent().appendingPathComponent(SessionCaptions.fileName)
         try AtomicFile.create(Data(text.utf8), at: url)
         return url
+    }
+
+    private func pruneExpiredRequests() {
+        guard let entries = try? fileManager.contentsOfDirectory(at: root.appendingPathComponent("requests"),
+                                                                 includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        var remaining = 0
+        for url in entries where UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil && url.pathExtension == "json" {
+            let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if let modified, RequestReplayPolicy.recordExpired(modifiedAt: modified), unlink(url.path) == 0 { continue }
+            remaining += 1
+        }
+        requestCount = remaining
     }
 
     private func recover() throws {
@@ -248,24 +301,44 @@ actor CaptureSessions {
     private func isOldCapture(_ id: UUID) -> Bool { (try? load(id))?.isOldCapture() ?? false }
 
     private func requestURL(_ id: UUID) -> URL { root.appendingPathComponent("requests/\(id.uuidString).json") }
-    private func encoder() -> JSONEncoder {
-        let value = JSONEncoder(); value.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]; return value
-    }
     private func read<T: Decodable>(_ type: T.Type, at url: URL) throws -> T {
-        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW)
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw storageError("Cannot read agent metadata") }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        let data = try handle.read(upToCount: Self.metadataLimit + 1) ?? Data()
-        guard data.count <= Self.metadataLimit else { throw AgentFailure(.storageFailed, "Agent metadata exceeds its size limit.") }
-        return try JSONDecoder().decode(type, from: data)
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else {
+            throw AgentFailure(.storageFailed, "Agent metadata must be a regular file owned by the current user.")
+        }
+        guard info.st_size <= Int64(Self.metadataLimit) else {
+            throw AgentFailure(.storageFailed, "Agent metadata exceeds its size limit.")
+        }
+        var data = Data()
+        data.reserveCapacity(max(0, min(Int(info.st_size), Self.metadataLimit)))
+        var chunk = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = chunk.withUnsafeMutableBytes { posixRead(descriptor, $0.baseAddress, $0.count) }
+            if count == 0 { break }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw storageError("Cannot read agent metadata")
+            }
+            guard data.count + count <= Self.metadataLimit else {
+                throw AgentFailure(.storageFailed, "Agent metadata exceeds its size limit.")
+            }
+            data.append(contentsOf: chunk.prefix(count))
+        }
+        guard JSONDepth.isWithinLimit(data) else {
+            throw AgentFailure(.storageFailed, "Agent metadata contains unsupported control characters or excessive JSON nesting.")
+        }
+        return try jsonDecoder.decode(type, from: data)
     }
     private func atomicJSON<T: Encodable>(_ value: T, to url: URL) throws {
-        let data = try encoder().encode(value)
+        let data = try jsonEncoder.encode(value)
         guard data.count <= Self.metadataLimit else { throw AgentFailure(.limitReached, "The session metadata limit is reached.") }
         try AtomicFile.replace(data, at: url)
     }
     nonisolated private static func syncDirectory(_ directory: URL) throws {
-        let descriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let descriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw AgentFailure(.storageFailed, "Cannot open the capture directory.") }
         defer { close(descriptor) }
         guard fsync(descriptor) == 0 else { throw AgentFailure(.storageFailed, "Cannot synchronize the capture directory.") }
@@ -278,4 +351,8 @@ actor CaptureSessions {
         }
     }
     private func storageError(_ message: String) -> AgentFailure { AgentFailure(.storageFailed, "\(message): \(String(cString: strerror(errno)))") }
+}
+
+private func posixRead(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
+    read(descriptor, buffer, count)
 }

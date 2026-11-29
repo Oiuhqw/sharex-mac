@@ -105,6 +105,9 @@ public struct ShapeStyle: Codable, Hashable, Sendable {
 }
 
 public struct Annotation: Identifiable, Codable, Equatable, Sendable {
+    public static let maxPenPoints = 8_192
+    public static let maxTextCharacters = 16_384
+
     public var id: Int
     public var kind: ShapeKind
     public var style: ShapeStyle
@@ -145,27 +148,50 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Whether a click at `p` should select this annotation.
     public func hit(_ p: CGPoint, tolerance t: CGFloat = 6) -> Bool {
+        guard p.x.isFinite, p.y.isFinite, t.isFinite, t >= 0 else { return false }
         let slop = t + CGFloat(style.width) / 2
+        let slop2 = slop * slop
         switch kind {
         case .line:
-            return Geometry.distance(p, toSegment: start, end) <= slop
+            guard p.x >= min(start.x, end.x) - slop && p.x <= max(start.x, end.x) + slop &&
+                  p.y >= min(start.y, end.y) - slop && p.y <= max(start.y, end.y) + slop else { return false }
+            return Geometry.distanceSquared(p, toSegment: start, end) <= slop2
         case .arrow:
-            if Geometry.distance(p, toSegment: start, end) <= slop { return true }
+            let headLen = max(10, CGFloat(style.width) * 4)
+            let pad = max(slop, headLen + t)
+            guard p.x >= min(start.x, end.x) - pad && p.x <= max(start.x, end.x) + pad &&
+                  p.y >= min(start.y, end.y) - pad && p.y <= max(start.y, end.y) + pad else { return false }
+            if Geometry.distanceSquared(p, toSegment: start, end) <= slop2 { return true }
             // The renderer paints a filled triangular head. Its wings extend beyond the shaft's
             // hit tolerance for wider arrows, so include its interior and all three edges.
-            let (left, right) = Geometry.arrowHead(tail: start, tip: end, length: max(10, CGFloat(style.width) * 4))
+            let (left, right) = Geometry.arrowHead(tail: start, tip: end, length: headLen)
             func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
                 (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
             }
             let a = cross(end, left, p), b = cross(left, right, p), c = cross(right, end, p)
             let inside = abs(cross(end, left, right)) > CGFloat.ulpOfOne
                 && ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))
-            return inside || Geometry.distance(p, toSegment: end, left) <= t
-                || Geometry.distance(p, toSegment: left, right) <= t
-                || Geometry.distance(p, toSegment: right, end) <= t
+            let t2 = t * t
+            return inside || Geometry.distanceSquared(p, toSegment: end, left) <= t2
+                || Geometry.distanceSquared(p, toSegment: left, right) <= t2
+                || Geometry.distanceSquared(p, toSegment: right, end) <= t2
         case .pen:
-            if points.count == 1 { return hypot(p.x - points[0].x, p.y - points[0].y) <= slop }
-            return zip(points, points.dropFirst()).contains { Geometry.distance(p, toSegment: $0, $1) <= slop }
+            guard !points.isEmpty else { return false }
+            if points.count == 1 {
+                let dx = p.x - points[0].x, dy = p.y - points[0].y
+                return dx * dx + dy * dy <= slop2
+            }
+            var prev = points[0]
+            for i in 1..<points.count {
+                let cur = points[i]
+                if p.x >= min(prev.x, cur.x) - slop && p.x <= max(prev.x, cur.x) + slop &&
+                   p.y >= min(prev.y, cur.y) - slop && p.y <= max(prev.y, cur.y) + slop &&
+                   Geometry.distanceSquared(p, toSegment: prev, cur) <= slop2 {
+                    return true
+                }
+                prev = cur
+            }
+            return false
         case .ellipse:
             let r = rect
             let tolerance = style.filled ? t : slop
@@ -175,11 +201,21 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return style.filled ? distance <= tolerance : abs(distance) <= tolerance
         case .rectangle where !style.filled:
             // Outline only: the interior stays clickable through to what lies beneath.
-            let outer = rect.insetBy(dx: -slop, dy: -slop), inner = rect.insetBy(dx: slop, dy: slop)
-            return outer.contains(p) && !(inner.width > 0 && inner.height > 0 && inner.contains(p))
+            let r = rect
+            guard r.minX.isFinite, r.minY.isFinite, r.maxX.isFinite, r.maxY.isFinite else { return false }
+            let outer = r.insetBy(dx: -slop, dy: -slop), inner = r.insetBy(dx: slop, dy: slop)
+            return Self.rectContains(outer, p) && !(inner.width > 0 && inner.height > 0 && Self.rectContains(inner, p))
         default:
-            return bounds.insetBy(dx: -t, dy: -t).contains(p)
+            let b = bounds
+            guard !b.isNull, b.minX.isFinite, b.minY.isFinite, b.maxX.isFinite, b.maxY.isFinite else { return false }
+            return Self.rectContains(b.insetBy(dx: -t, dy: -t), p)
         }
+    }
+
+    private static func rectContains(_ r: CGRect, _ p: CGPoint) -> Bool {
+        guard !r.isNull, r.minX.isFinite, r.minY.isFinite, r.maxX.isFinite, r.maxY.isFinite,
+              r.width > 0, r.height > 0 else { return false }
+        return p.x >= r.minX && p.x < r.maxX && p.y >= r.minY && p.y < r.maxY
     }
 
     public func moved(by d: Offset) -> Annotation {

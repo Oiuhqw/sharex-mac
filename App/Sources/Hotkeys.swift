@@ -48,16 +48,20 @@ enum Hotkeys {
 
     private static func recoverStoredShortcuts() {
         let defaults = UserDefaults.standard
+        let decoder = JSONDecoder()
         var invalid: [Command] = []
         for command in commands {
             let key = "KeyboardShortcuts_\(command.name.rawValue)"
             guard let value = defaults.object(forKey: key) else { continue }
             if let enabled = value as? Bool, !enabled { continue }
-            if let encoded = value as? String, encoded.utf8.count <= 1024,
-               let shortcut = try? JSONDecoder().decode(KeyboardShortcuts.Shortcut.self, from: Data(encoded.utf8)),
-               UInt16(exactly: shortcut.carbonKeyCode) != nil,
-               UInt32(exactly: shortcut.carbonModifiers) != nil {
-                continue
+            if let encoded = value as? String, encoded.utf8.count <= 1024 {
+                let data = Data(encoded.utf8)
+                if AppSettings.isSafeJSON(data, maxDepth: 8),
+                   let shortcut = try? decoder.decode(KeyboardShortcuts.Shortcut.self, from: data),
+                   UInt16(exactly: shortcut.carbonKeyCode) != nil,
+                   UInt32(exactly: shortcut.carbonModifiers) != nil {
+                    continue
+                }
             }
             defaults.set(false, forKey: key)
             invalid.append(command)

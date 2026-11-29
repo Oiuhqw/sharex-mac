@@ -158,7 +158,8 @@ final class AgentCaptureService {
             guard enabled else { throw AgentFailure(.disabled, "Enable agent capture in ShareX Settings before using capture tools.") }
             guard !shuttingDown else { throw AgentFailure(.unavailable, "ShareX is closing and accepts no new work. Open it again, then retry.") }
             try await startStorage()
-            guard enabled, !shuttingDown else { throw AgentFailure(.disabled, "Agent capture is disabled.") }
+            guard !shuttingDown else { throw AgentFailure(.unavailable, "ShareX is closing and accepts no new work. Open it again, then retry.") }
+            guard enabled else { throw AgentFailure(.disabled, "Agent capture is disabled.") }
             if let pending = requests[request.id] {
                 guard pending.request == request else { throw AgentFailure(.requestConflict, "This request ID was already used with different command content.") }
                 return await pending.task.value
@@ -418,9 +419,14 @@ final class AgentCaptureService {
                 let stats = await recording.recorder?.statistics()
                 if ticks % 4 == 0 {
                     _ = try await targets.resolve(recording.selection, recording: true)
-                    if let stats, var session = try? await sessions.load(recording.id) {
-                        session.apply(stats)
-                        recording.snapshot = session
+                    if let stats {
+                        if var session = recording.snapshot {
+                            session.apply(stats)
+                            recording.snapshot = session
+                        } else if var session = try? await sessions.load(recording.id) {
+                            session.apply(stats)
+                            recording.snapshot = session
+                        }
                     }
                 }
             } catch {

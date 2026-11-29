@@ -3,6 +3,9 @@
 // Each check prints PASS or FAIL. The process exits with 1 when a check fails.
 import Foundation
 import ShareXAgent
+#if canImport(Glibc)
+import Glibc
+#endif
 
 @main
 @MainActor
@@ -61,8 +64,36 @@ struct Driver {
         await secondManualStartHasNoEffect()
         await manualRecordingRunsAlone()
         await markersBecomeCaptions()
+        await hardenedMetadataReads()
         print(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func hardenedMetadataReads() async {
+        let service = newService()
+        let controlID = UUID(), nestedID = UUID(), fifoID = UUID()
+        for id in [controlID, nestedID, fifoID] {
+            try! files.createDirectory(at: folder(id), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        // Raw control character in JSON object key must return storage_failed without crashing JSONDecoder.
+        try! Data("{\"id\":\"\(controlID.uuidString)\",\"bad\u{10}key\":1}".utf8).write(to: folder(controlID).appendingPathComponent("manifest.json"))
+        let controlReply = await send(service, .artifactsList, ["sessionID": .string(controlID.uuidString)])
+        check("control-character manifest returns storage_failed instead of crashing", controlReply.error?.code == .storageFailed, describe(controlReply))
+
+        // Deeply nested manifest must be refused by JSONDepth before JSONDecoder recurses.
+        let deep = "{\"a\":" + String(repeating: "[", count: 64) + String(repeating: "]", count: 64) + "}"
+        try! Data(deep.utf8).write(to: folder(nestedID).appendingPathComponent("manifest.json"))
+        let deepReply = await send(service, .artifactsList, ["sessionID": .string(nestedID.uuidString)])
+        check("deeply nested manifest returns storage_failed", deepReply.error?.code == .storageFailed, describe(deepReply))
+
+        // FIFO at manifest.json must be rejected immediately without blocking the actor.
+        let fifoPath = folder(fifoID).appendingPathComponent("manifest.json").path
+        #if canImport(Glibc)
+        _ = mkfifo(fifoPath, 0o600)
+        let fifoReply = await send(service, .artifactsList, ["sessionID": .string(fifoID.uuidString)])
+        check("FIFO manifest is rejected without blocking", fifoReply.error?.code == .storageFailed, describe(fifoReply))
+        #endif
+        for id in [controlID, nestedID, fifoID] { try? files.removeItem(at: folder(id)) }
     }
 
     /// Two clicks on Start Recording reach the service before the first one owns the recording slot.

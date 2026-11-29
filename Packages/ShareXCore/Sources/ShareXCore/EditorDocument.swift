@@ -91,7 +91,12 @@ public struct EditorDocument: Sendable {
 
     /// 1-based number shown on a step marker: its order among steps, so deleting one renumbers the rest.
     public func stepNumber(of a: Annotation) -> Int {
-        (state.annotations.filter { $0.kind == .step }.firstIndex { $0.id == a.id } ?? 0) + 1
+        var count = 0
+        for item in state.annotations where item.kind == .step {
+            count += 1
+            if item.id == a.id { return count }
+        }
+        return 1
     }
 
     /// Topmost annotation under `p`.
@@ -123,9 +128,13 @@ public struct EditorDocument: Sendable {
 
     /// Extends the mark being drawn.
     public mutating func extendShape(_ id: Int, to p: CGPoint, constrain: Bool = false) {
+        guard p.x.isFinite && p.y.isFinite else { return }
         update(id) { a in
             if a.kind == .pen {
-                if a.points.last != p { a.points.append(p) }
+                if a.points.last != p {
+                    if a.points.count < Annotation.maxPenPoints { a.points.append(p) }
+                    else if !a.points.isEmpty { a.points[a.points.count - 1] = p }
+                }
                 a.end = p
                 return
             }
@@ -146,14 +155,20 @@ public struct EditorDocument: Sendable {
         }
     }
 
-    public mutating func move(_ id: Int, by d: Offset) { update(id) { $0 = $0.moved(by: d) } }
-    public mutating func resize(_ id: Int, handle: Handle, by d: Offset) { update(id) { $0 = $0.resized(handle, by: d) } }
+    public mutating func move(_ id: Int, by d: Offset) {
+        guard d.dx.isFinite && d.dy.isFinite else { return }
+        update(id) { $0 = $0.moved(by: d) }
+    }
+    public mutating func resize(_ id: Int, handle: Handle, by d: Offset) {
+        guard d.dx.isFinite && d.dy.isFinite else { return }
+        update(id) { $0 = $0.resized(handle, by: d) }
+    }
 
     /// Resizes from the immutable annotation captured by `beginDrag`, using the total pointer delta.
     /// Reusing the previous normalized bounds swaps edges after a crossing and collapses pen points
     /// irreversibly at zero width/height. Starting from the original keeps every event independent.
     public mutating func resizeFromDragStart(_ id: Int, handle: Handle, by d: Offset) {
-        guard let original = dragOrigin?.annotations.first(where: { $0.id == id }) else { return }
+        guard d.dx.isFinite && d.dy.isFinite, let original = dragOrigin?.annotations.first(where: { $0.id == id }) else { return }
         update(id) { $0 = original.resized(handle, by: d) }
     }
 
@@ -170,10 +185,11 @@ public struct EditorDocument: Sendable {
     /// For a mark from `addText` the step covers the add too, and empty text leaves no history at all.
     public mutating func setText(_ id: Int, _ text: String) {
         endStyleGesture()
+        let bounded = text.count > Annotation.maxTextCharacters ? String(text.prefix(Annotation.maxTextCharacters)) : text
         var before = state
         if pendingTextID == id { before.annotations.removeAll { $0.id == id }; pendingTextID = nil }
-        update(id) { $0.text = text }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { state.annotations.removeAll { $0.id == id } }
+        update(id) { $0.text = bounded }
+        if bounded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { state.annotations.removeAll { $0.id == id } }
         history.record(before: before, after: state)
         dropStaleSelection()
     }

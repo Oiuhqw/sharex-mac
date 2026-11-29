@@ -259,8 +259,14 @@ final class ToolbarView: NSVisualEffectView, NSPopoverDelegate {
             strengthValue.stringValue = strength.isEnabled ? "\(Int(style.strength.rounded()))" : "—"
             fill.state = style.filled ? .on : .off; fill.isEnabled = [.rectangle, .ellipse, .text].contains(kind)
             for button in colorButtons {
-                button.isEnabled = !kind.isEffect; button.state = button.color == style.color ? .on : .off
-                button.setAccessibilityValue(button.state == .on ? "Selected" : "Not selected"); button.needsDisplay = true
+                let enabled = !kind.isEffect
+                let nextState: NSControl.StateValue = button.color == style.color ? .on : .off
+                let changed = button.isEnabled != enabled || button.state != nextState
+                button.isEnabled = enabled; button.state = nextState
+                if changed {
+                    button.setAccessibilityValue(nextState == .on ? "Selected" : "Not selected")
+                    button.needsDisplay = true
+                }
             }
             if kind != .smartErase { preview.show(kind: kind, style: style) }
             styleButton.toolTip = kind == .smartErase ? "Drag over a small object on a plain or smooth background"

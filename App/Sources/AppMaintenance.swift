@@ -178,7 +178,10 @@ private enum PermissionReset {
             process.terminate()
             let grace = ProcessInfo.processInfo.systemUptime + 1
             while process.isRunning && ProcessInfo.processInfo.systemUptime < grace { drain(); usleep(20_000) }
-            if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }
+            if process.isRunning {
+                _ = kill(process.processIdentifier, SIGKILL)
+                process.waitUntilExit()
+            }
             throw AgentFailure(.storageFailed, "Permission reset exceeded 15 seconds. Retry the operation.")
         }
         drain()

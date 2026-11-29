@@ -77,6 +77,9 @@ public struct LocalAgentClient: Sendable {
         try verifyPeer(descriptor)
         try writeFrame(try request.canonicalData(), descriptor, deadline: deadline)
         let data = try readFrame(descriptor, maximum: maximumResponseBytes, deadline: deadline)
+        guard JSONDepth.isWithinLimit(data) else {
+            throw AgentFailure(.invalidRequest, "ShareX returned an invalid response payload.")
+        }
         let response = try JSONDecoder().decode(AgentResponse.self, from: data)
         guard response.version == 1, response.id == request.id, response.ok == (response.error == nil),
               response.ok == (response.result != nil) else {
@@ -104,8 +107,16 @@ public final class LocalAgentServer: @unchecked Sendable {
         self.endpoint = endpoint; self.handler = handler
         queue.setSpecific(key: queueKey, value: true)
         try endpoint.validateDirectory(create: true)
-        let lockPath = endpoint.directory + "/owner.lock"
-        lockDescriptor = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let directoryDescriptor = open(endpoint.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directoryDescriptor >= 0 else { throw socketFailure("Cannot open private agent directory") }
+        defer { close(directoryDescriptor) }
+        var dirInfo = stat()
+        guard fstat(directoryDescriptor, &dirInfo) == 0,
+              dirInfo.st_uid == getuid(), dirInfo.st_mode & S_IFMT == S_IFDIR,
+              dirInfo.st_mode & 0o777 == 0o700 else {
+            throw AgentFailure(.storageFailed, "The agent directory must be a real directory owned by this user with mode 0700: \(endpoint.directory)")
+        }
+        lockDescriptor = openat(directoryDescriptor, "owner.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard lockDescriptor >= 0 else { throw socketFailure("Cannot open agent ownership lock") }
         do {
             var info = stat()
@@ -218,7 +229,16 @@ private final class ResponseBox: @unchecked Sendable {
 
 private struct Deadline {
     let end: UInt64
-    init(seconds: TimeInterval) { end = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, seconds) * 1_000_000_000) }
+    private static let maximumSeconds: TimeInterval = 86_400 * 365
+    init(seconds: TimeInterval) {
+        let clamped: TimeInterval
+        if seconds.isFinite { clamped = min(max(0, seconds), Self.maximumSeconds) }
+        else if seconds == .infinity { clamped = Self.maximumSeconds }
+        else { clamped = 0 }
+        let delta = UInt64((clamped * 1_000_000_000).rounded(.down))
+        let (sum, overflow) = DispatchTime.now().uptimeNanoseconds.addingReportingOverflow(delta)
+        end = overflow ? UInt64.max : sum
+    }
     var milliseconds: Int32 {
         let now = DispatchTime.now().uptimeNanoseconds
         return end > now ? Int32(min((end - now) / 1_000_000 + 1, UInt64(Int32.max))) : 0
@@ -257,6 +277,7 @@ private func configureSocket(_ descriptor: Int32) throws {
 }
 
 private func withSocketAddress<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) throws -> T) throws -> T {
+    guard !path.utf8.contains(0) else { throw AgentFailure(.storageFailed, "Agent socket path is invalid.") }
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8) + [0]
@@ -299,17 +320,19 @@ private func waitFor(_ descriptor: Int32, event: Int16, deadline: Deadline) thro
     }
 }
 
+/// Reads exactly `count` bytes incrementally so an untrusted length header cannot force a multi-MiB upfront allocation.
 private func readBytes(_ count: Int, _ descriptor: Int32, deadline: Deadline) throws -> Data {
-    var data = Data(count: count)
-    try data.withUnsafeMutableBytes { buffer in
-        var offset = 0
-        while offset < count {
-            try waitFor(descriptor, event: Int16(POLLIN), deadline: deadline)
-            let received = recv(descriptor, buffer.baseAddress!.advanced(by: offset), count - offset, 0)
-            if received < 0 && (errno == EINTR || errno == EAGAIN) { continue }
-            guard received > 0 else { throw connectionLost }
-            offset += received
-        }
+    guard count > 0 else { return Data() }
+    var data = Data()
+    data.reserveCapacity(min(count, 65_536))
+    var scratch = [UInt8](repeating: 0, count: min(count, 65_536))
+    while data.count < count {
+        try waitFor(descriptor, event: Int16(POLLIN), deadline: deadline)
+        let want = min(count - data.count, scratch.count)
+        let received = scratch.withUnsafeMutableBytes { recv(descriptor, $0.baseAddress!, want, 0) }
+        if received < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+        guard received > 0 else { throw connectionLost }
+        data.append(contentsOf: scratch.prefix(received))
     }
     return data
 }
@@ -321,22 +344,37 @@ private func readFrame(_ descriptor: Int32, maximum: Int, deadline: Deadline) th
     return try readBytes(count, descriptor, deadline: deadline)
 }
 
+private func sendAll(_ buffer: UnsafeRawBufferPointer, _ descriptor: Int32, deadline: Deadline) throws {
+    guard let base = buffer.baseAddress, buffer.count > 0 else { return }
+    var offset = 0
+    while offset < buffer.count {
+        try waitFor(descriptor, event: Int16(POLLOUT), deadline: deadline)
+        #if canImport(Darwin)
+        let flags: Int32 = 0
+        #else
+        let flags = Int32(MSG_NOSIGNAL)
+        #endif
+        let sent = send(descriptor, base.advanced(by: offset), buffer.count - offset, flags)
+        if sent < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+        guard sent > 0 else { throw socketFailure("Cannot write agent response") }
+        offset += sent
+    }
+}
+
 private func writeFrame(_ data: Data, _ descriptor: Int32, deadline: Deadline) throws {
+    guard data.count <= Int(UInt32.max) else { throw AgentFailure(.limitReached, "Response exceeds transport limit.") }
     let count = UInt32(data.count)
-    let frame = Data([UInt8(count >> 24), UInt8(truncatingIfNeeded: count >> 16), UInt8(truncatingIfNeeded: count >> 8), UInt8(truncatingIfNeeded: count)]) + data
-    try frame.withUnsafeBytes { buffer in
-        var offset = 0
-        while offset < frame.count {
-            try waitFor(descriptor, event: Int16(POLLOUT), deadline: deadline)
-            #if canImport(Darwin)
-            let flags: Int32 = 0
-            #else
-            let flags = Int32(MSG_NOSIGNAL)
-            #endif
-            let sent = send(descriptor, buffer.baseAddress!.advanced(by: offset), frame.count - offset, flags)
-            if sent < 0 && (errno == EINTR || errno == EAGAIN) { continue }
-            guard sent > 0 else { throw socketFailure("Cannot write agent response") }
-            offset += sent
-        }
+    let header: [UInt8] = [
+        UInt8(count >> 24), UInt8(truncatingIfNeeded: count >> 16),
+        UInt8(truncatingIfNeeded: count >> 8), UInt8(truncatingIfNeeded: count)
+    ]
+    if data.count <= 4096 {
+        var combined = Data(capacity: 4 + data.count)
+        combined.append(contentsOf: header)
+        combined.append(data)
+        try combined.withUnsafeBytes { try sendAll($0, descriptor, deadline: deadline) }
+    } else {
+        try header.withUnsafeBytes { try sendAll($0, descriptor, deadline: deadline) }
+        try data.withUnsafeBytes { try sendAll($0, descriptor, deadline: deadline) }
     }
 }

@@ -100,13 +100,20 @@ enum InstallationPaths {
     }
 
     static func openDirectory(_ url: URL) throws -> Int32 {
-        guard url.isFileURL, url.path.hasPrefix("/"), !url.pathComponents.contains("..") else {
+        guard url.isFileURL, url.path.hasPrefix("/"), !url.path.utf8.contains(0) else {
+            throw AgentFailure(.storageFailed, "Installation paths must be absolute local paths.")
+        }
+        let components = url.pathComponents.dropFirst().filter { $0 != "/" }
+        guard !components.contains(".."), !components.contains(".") else {
             throw AgentFailure(.storageFailed, "Installation paths must be absolute local paths.")
         }
         var descriptor = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw AgentFailure(.storageFailed, "Cannot inspect the filesystem root.") }
         do {
-            for component in url.pathComponents.dropFirst() {
+            for component in components {
+                guard !component.isEmpty, !component.contains("/") else {
+                    throw AgentFailure(.storageFailed, "Installation paths must be absolute local paths.")
+                }
                 let next = openat(descriptor, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard next >= 0 else { throw AgentFailure(.storageFailed, "A directory is missing, is a symbolic link, or cannot be opened at \(url.path).") }
                 close(descriptor); descriptor = next

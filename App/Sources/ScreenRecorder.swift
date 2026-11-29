@@ -1,5 +1,6 @@
 import AppKit
 @preconcurrency import AVFoundation
+import Darwin
 @preconcurrency import ScreenCaptureKit
 import ShareXAgent
 
@@ -134,6 +135,8 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
     private var endingDuration: Double?
     private var finishing = false
     private var failure: AgentFailure?
+    private var limitTick = 0
+    private var lastAvailableBytes: Int64?
 
     init(url: URL, width: Int, height: Int, options: RecordingOptions, onFailure: @escaping @Sendable (AgentFailure) -> Void,
          onLimit: @escaping @Sendable (String) -> Void) throws {
@@ -159,8 +162,9 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
         queue.async {
             self.startup = callback
             guard self.writer.startWriting() else { self.fail(self.writerFailure()); return }
-            self.queue.asyncAfter(deadline: .now() + 12) {
-                if self.startup != nil { self.fail(AgentFailure(.startupTimeout, "The writer did not accept a complete frame within 12 seconds.")) }
+            self.queue.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self, self.startup != nil else { return }
+                self.fail(AgentFailure(.startupTimeout, "The writer did not accept a complete frame within 12 seconds."))
             }
         }
     }
@@ -178,27 +182,30 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
-        guard outputType == .screen, !finishing, failure == nil, sampleBuffer.isValid,
-              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-              CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
-        guard writer.status == .writing else { fail(writerFailure()); return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard pts.isValid, pts.isNumeric else { dropped += 1; return }
-        // Measured on every complete frame of the source, before the writer can refuse one. The manifest can then
-        // show that a gap in the video was a gap in the source, and that the recorder did not lose frames.
-        if firstPTS != nil, let last = lastSourcePTS {
-            longestSourceGap = max(longestSourceGap, CMTimeGetSeconds(CMTimeSubtract(pts, last)))
-        }
-        lastSourcePTS = pts
-        guard input.isReadyForMoreMediaData else { dropped += 1; return }
-        if firstPTS == nil { writer.startSession(atSourceTime: pts) }
-        guard input.append(sampleBuffer) else { fail(writerFailure()); return }
-        accepted += 1; lastSample = sampleBuffer
-        if firstPTS == nil {
-            firstPTS = pts; firstUptime = ProcessInfo.processInfo.systemUptime; startedAt = Date()
-            startLimitTimer()
-            let callback = startup; startup = nil; callback?(.success(snapshot()))
+        autoreleasepool {
+            guard outputType == .screen, !finishing, failure == nil, sampleBuffer.isValid,
+                  let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [NSDictionary],
+                  let raw = (attachments.first?[SCStreamFrameInfo.status.rawValue] as? NSNumber)?.intValue,
+                  SCFrameStatus(rawValue: raw) == .complete,
+                  CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
+            guard writer.status == .writing else { fail(writerFailure()); return }
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            guard pts.isValid, pts.isNumeric else { dropped += 1; return }
+            // Measured on every complete frame of the source, before the writer can refuse one. The manifest can then
+            // show that a gap in the video was a gap in the source, and that the recorder did not lose frames.
+            if firstPTS != nil, let last = lastSourcePTS {
+                longestSourceGap = max(longestSourceGap, CMTimeGetSeconds(CMTimeSubtract(pts, last)))
+            }
+            lastSourcePTS = pts
+            guard input.isReadyForMoreMediaData else { dropped += 1; return }
+            if firstPTS == nil { writer.startSession(atSourceTime: pts) }
+            guard input.append(sampleBuffer) else { fail(writerFailure()); return }
+            accepted += 1; lastSample = sampleBuffer
+            if firstPTS == nil {
+                firstPTS = pts; firstUptime = ProcessInfo.processInfo.systemUptime; startedAt = Date()
+                startLimitTimer()
+                let callback = startup; startup = nil; callback?(.success(snapshot()))
+            }
         }
     }
 
@@ -222,23 +229,35 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
     }
 
     private func checkLimits() {
-        guard !finishing, failure == nil, let firstUptime else { return }
-        let reason: String?
-        if ProcessInfo.processInfo.systemUptime - firstUptime >= options.maxDurationSeconds {
-            reason = "duration_limit"
-        } else {
-            do {
-                let bytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-                let available = try CaptureSessions.availableBytes(at: url) ?? 0
+        autoreleasepool {
+            guard !finishing, failure == nil, let firstUptime else { return }
+            let reason: String?
+            if ProcessInfo.processInfo.systemUptime - firstUptime >= options.maxDurationSeconds {
+                reason = "duration_limit"
+            } else {
+                var fileInfo = stat()
+                guard stat(url.path, &fileInfo) == 0 else {
+                    fail(AgentFailure(.storageFailed, "Cannot monitor recording storage: \(String(cString: strerror(errno)))"))
+                    return
+                }
+                let bytes = Int64(fileInfo.st_size)
+                let reserve = CaptureLimits().diskReserveBytes
+                let closeToReserve = (lastAvailableBytes ?? 0) < reserve + 67_108_864
+                if limitTick % 10 == 0 || closeToReserve {
+                    do { lastAvailableBytes = try CaptureSessions.availableBytes(at: url) ?? 0 }
+                    catch { fail(AgentFailure(.storageFailed, "Cannot monitor recording storage: \(error.localizedDescription)")); return }
+                }
+                limitTick += 1
+                let available = lastAvailableBytes ?? 0
                 if bytes >= options.maxBytes - min(options.maxBytes / 10, 16_777_216) { reason = "byte_limit" }
-                else if available < CaptureLimits().diskReserveBytes + 8_388_608 { reason = "disk_reserve" }
+                else if available < reserve + 8_388_608 { reason = "disk_reserve" }
                 else { reason = nil }
-            } catch { fail(AgentFailure(.storageFailed, "Cannot monitor recording storage: \(error.localizedDescription)")); return }
-        }
-        if let reason {
-            finishing = true; endingDuration = ProcessInfo.processInfo.systemUptime - firstUptime
-            limitTimer?.cancel(); limitTimer = nil
-            onLimit(reason)
+            }
+            if let reason {
+                finishing = true; endingDuration = ProcessInfo.processInfo.systemUptime - firstUptime
+                limitTimer?.cancel(); limitTimer = nil
+                onLimit(reason)
+            }
         }
     }
 
@@ -287,8 +306,8 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
                 else { self.complete(.failure(self.writerFailure())) }
             }
         }
-        queue.asyncAfter(deadline: .now() + 20) {
-            guard self.completion != nil else { return }
+        queue.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, self.completion != nil else { return }
             self.writer.cancelWriting()
             self.complete(.failure(AgentFailure(.recordingFailed, "Video finalization exceeded its deadline. The partial file is incomplete.")))
         }
@@ -305,6 +324,7 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
     private func fail(_ error: AgentFailure) {
         guard failure == nil, !finishing else { return }
         failure = error
+        lastSample = nil
         limitTimer?.cancel(); limitTimer = nil
         let callback = startup; startup = nil; callback?(.failure(error))
         onFailure(error)

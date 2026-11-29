@@ -21,21 +21,30 @@ public enum CaptureGeometry {
     /// display, so `validate(region:target:)` accepts it.
     public static func placement(of window: CaptureRegion, on displays: [(token: String, frame: CaptureRegion)])
         -> (display: String, region: CaptureRegion)? {
-        func finite(_ frame: CaptureRegion) -> Bool { [frame.x, frame.y, frame.width, frame.height].allSatisfy(\.isFinite) }
-        guard finite(window) else { return nil }
-        var best: (display: String, region: CaptureRegion)?
-        for display in displays where finite(display.frame) {
-            let left = max(0, (window.x - display.frame.x).rounded(.down))
-            let top = max(0, (window.y - display.frame.y).rounded(.down))
-            let right = min(display.frame.width.rounded(.down), (window.x + window.width - display.frame.x).rounded(.up))
-            let bottom = min(display.frame.height.rounded(.down), (window.y + window.height - display.frame.y).rounded(.up))
+        func valid(_ frame: CaptureRegion) -> Bool {
+            frame.x.isFinite && frame.y.isFinite && frame.width.isFinite && frame.height.isFinite
+                && frame.width > 0 && frame.height > 0
+                && (frame.x + frame.width).isFinite && (frame.y + frame.height).isFinite
+        }
+        guard valid(window) else { return nil }
+        var best: (display: String, region: CaptureRegion, area: Double)?
+        for display in displays where valid(display.frame) {
+            let relLeft = window.x - display.frame.x, relTop = window.y - display.frame.y
+            let relRight = window.x + window.width - display.frame.x, relBottom = window.y + window.height - display.frame.y
+            guard relLeft.isFinite, relTop.isFinite, relRight.isFinite, relBottom.isFinite else { continue }
+            let left = max(0, relLeft.rounded(.down))
+            let top = max(0, relTop.rounded(.down))
+            let right = min(display.frame.width.rounded(.down), relRight.rounded(.up))
+            let bottom = min(display.frame.height.rounded(.down), relBottom.rounded(.up))
             guard right > left, bottom > top else { continue }
-            let region = CaptureRegion(x: left, y: top, width: right - left, height: bottom - top)
-            if best.map({ $0.region.width * $0.region.height < region.width * region.height }) ?? true {
-                best = (display.token, region)
+            let width = right - left, height = bottom - top, area = width * height
+            guard width.isFinite, height.isFinite, area.isFinite else { continue }
+            let region = CaptureRegion(x: left, y: top, width: width, height: height)
+            if best.map({ $0.area < area }) ?? true {
+                best = (display.token, region, area)
             }
         }
-        return best
+        return best.map { ($0.display, $0.region) }
     }
 
     public static func recordingSize(widthPixels: Int, heightPixels: Int) throws -> CapturePixelSize {

@@ -232,7 +232,10 @@ final class CaptureCoordinator {
             // Not a fault, but silent beeps leave the user guessing.
             NSApp.activate()
             CaptureAlert.show(error.localizedDescription)
-        default: NSSound.beep(); Log.capture.error("capture failed: \(error.localizedDescription, privacy: .public)")
+        default:
+            NSSound.beep()
+            let ns = error as NSError
+            Log.capture.error("capture failed (\(ns.domain, privacy: .public) \(ns.code, privacy: .public)): \(error.localizedDescription, privacy: .private)")
         }
     }
 

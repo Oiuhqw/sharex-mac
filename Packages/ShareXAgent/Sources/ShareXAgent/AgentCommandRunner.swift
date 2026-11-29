@@ -6,10 +6,15 @@ public enum AgentCommandRunner {
                            input: FileHandle = .standardInput, output: FileHandle = .standardOutput,
                            errors: FileHandle = .standardError) -> Int32 {
         var requestID = UUID()
+        func writeJSONLine<T: Encodable>(_ value: T, to handle: FileHandle) throws {
+            var data = try JSONEncoder().encode(value)
+            data.append(10)
+            try handle.write(contentsOf: data)
+        }
         do {
             let invocation = try AgentCLI.parse(arguments)
             if invocation == .help {
-                try output.write(contentsOf: JSONEncoder().encode(JSONValue.object(["usage": .string(AgentCLI.help)])) + Data([10]))
+                try writeJSONLine(JSONValue.object(["usage": .string(AgentCLI.help)]), to: output)
                 return 0
             }
             let client = LocalAgentClient(endpoint: endpoint)
@@ -25,13 +30,13 @@ public enum AgentCommandRunner {
             requestID = request.id
             _ = try OperationCatalog.validate(request)
             let response = try requester(request)
-            try output.write(contentsOf: JSONEncoder().encode(response) + Data([10]))
+            try writeJSONLine(response, to: output)
             return AgentCLI.exitCode(for: response.error)
         } catch {
             let failure = error as? AgentFailure ?? AgentFailure(.internalError, error.localizedDescription)
             try? errors.write(contentsOf: Data((failure.message + "\n").utf8))
             if arguments != ["mcp"] {
-                try? output.write(contentsOf: JSONEncoder().encode(AgentResponse.failure(requestID, failure, stored: false)) + Data([10]))
+                try? writeJSONLine(AgentResponse.failure(requestID, failure, stored: false), to: output)
             }
             return AgentCLI.exitCode(for: failure)
         }

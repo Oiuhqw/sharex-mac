@@ -18,11 +18,18 @@ public struct DesktopLayout: Equatable, Sendable {
     public var bounds: CGRect { CGRect(origin: .zero, size: cocoaBounds.size) }
 
     public init?(displays: [Display]) {
-        guard !displays.isEmpty, Set(displays.map(\.id)).count == displays.count,
-              displays.allSatisfy({ d in
-                  [d.frame.minX, d.frame.minY, d.frame.maxX, d.frame.maxY, d.scale].allSatisfy { $0.isFinite && abs($0) < 1_000_000 }
-                      && d.frame.width > 0 && d.frame.height > 0 && d.scale > 0 && d.scale <= 16
-              }) else { return nil }
+        guard !displays.isEmpty else { return nil }
+        var seen = Set<UInt32>(minimumCapacity: displays.count)
+        for d in displays {
+            guard seen.insert(d.id).inserted else { return nil }
+            let minX = d.frame.minX, minY = d.frame.minY, maxX = d.frame.maxX, maxY = d.frame.maxY, scale = d.scale
+            guard minX.isFinite, abs(minX) < 1_000_000,
+                  minY.isFinite, abs(minY) < 1_000_000,
+                  maxX.isFinite, abs(maxX) < 1_000_000,
+                  maxY.isFinite, abs(maxY) < 1_000_000,
+                  scale.isFinite, scale > 0, scale <= 16,
+                  d.frame.width > 0, d.frame.height > 0 else { return nil }
+        }
         self.displays = displays
         cocoaBounds = Geometry.union(displays.map(\.frame))
     }
@@ -38,7 +45,7 @@ public struct DesktopLayout: Equatable, Sendable {
     }
     public func scale(for crop: CGRect) -> CGFloat? { participants(in: crop).map(\.scale).max() }
     public func selection(_ rect: CGRect) -> CGRect? {
-        guard [rect.minX, rect.minY, rect.maxX, rect.maxY].allSatisfy(\.isFinite) else { return nil }
+        guard !rect.isNull, rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite else { return nil }
         let r = rect.intersection(bounds)
         // A rect that lies in a gap between displays has no scale.
         guard Geometry.hasArea(r), scale(for: r) != nil else { return nil }

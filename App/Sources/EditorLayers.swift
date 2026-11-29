@@ -43,6 +43,7 @@ final class AnnotationsView: PassThroughView {
     private var liveID: Int?
     private var previous: [Int: Annotation] = [:]
     private var previousOrder: [Int] = []
+    private var previousGuardedRect: CGRect?
     private(set) var drawsFrame = false
     #if SHAREX_E2E
     private(set) var e2eSyncCount = 0
@@ -62,16 +63,39 @@ final class AnnotationsView: PassThroughView {
         e2eSyncCount += 1
         #endif
         let privacyDirty = renderer.synchronize(doc)
+        let currentGuarded = live.flatMap { renderer.liveGuardedRect(for: $0) }
+        let wantFrame = doc.annotations.contains { $0.kind == .highlighter && $0.id != live }
+        if annotations != nil, hide == hiddenID, wantFrame == drawsFrame,
+           privacyDirty == nil, currentGuarded == previousGuardedRect {
+            var orderIndex = 0
+            var unchanged = true
+            for a in doc.annotations where a.id != live {
+                if orderIndex >= previousOrder.count || previousOrder[orderIndex] != a.id || previous[a.id] != a {
+                    unchanged = false
+                    break
+                }
+                orderIndex += 1
+            }
+            if unchanged && orderIndex == previousOrder.count {
+                annotations = doc.annotations; liveID = live
+                return
+            }
+        }
         let now = doc.annotations.filter { $0.id != live }
+        let oldGuarded = previousGuardedRect
         defer {
             annotations = doc.annotations; hiddenID = hide; liveID = live
+            previousGuardedRect = currentGuarded
             previous = Dictionary(uniqueKeysWithValues: now.map { ($0.id, $0) }); previousOrder = now.map(\.id)
         }
-        let wantFrame = doc.annotations.contains { $0.kind == .highlighter && $0.id != live }
         if wantFrame != drawsFrame { drawsFrame = wantFrame; layer?.isOpaque = wantFrame; needsDisplay = true; return }
         guard annotations != nil else { needsDisplay = true; return }
         if hide != hiddenID { needsDisplay = true; return }
         var dirty = privacyDirty ?? .null
+        if oldGuarded != currentGuarded {
+            if let oldGuarded { dirty = dirty.union(oldGuarded) }
+            if let currentGuarded { dirty = dirty.union(currentGuarded) }
+        }
         var everything = false
         func mark(_ a: Annotation) {
             switch a.kind {
@@ -278,6 +302,7 @@ final class ChromeView: PassThroughView {
     }
 
     func setMagnifierSource(_ image: CGImage, originPixels: CGPoint = .zero) {
+        if let current = magImage.contents, (current as AnyObject) === image, magOrigin == originPixels { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         magImage.contents = image; magSize = CGSize(width: image.width, height: image.height); magOrigin = originPixels
         CATransaction.commit()
@@ -299,14 +324,24 @@ final class ChromeView: PassThroughView {
         var dimEverything = false
     }
 
+    private var lastDimBounds = CGRect.null
+    private var lastDimSolid = false
+
     func apply(_ s: State) {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         let b = bounds
-        dim.frame = b
-        if s.dimHole != nil || s.dimEverything {
-            let p = CGMutablePath(); p.addRect(b); if let h = s.dimHole { p.addPath(h) }
+        if dim.frame != b { dim.frame = b }
+        if let h = s.dimHole {
+            let p = CGMutablePath(); p.addRect(b); p.addPath(h)
             dim.path = p; dim.isHidden = false
-        } else { dim.isHidden = true }
+            lastDimSolid = false
+        } else if s.dimEverything {
+            if !lastDimSolid || lastDimBounds != b {
+                dim.path = CGPath(rect: b, transform: nil)
+                lastDimBounds = b; lastDimSolid = true
+            }
+            dim.isHidden = false
+        } else { dim.isHidden = true; lastDimSolid = false }
 
         if let r = s.outline {
             let p = CGPath(rect: r.insetBy(dx: -0.5, dy: -0.5), transform: nil)
@@ -324,10 +359,13 @@ final class ChromeView: PassThroughView {
 
         if let l = s.sizeLabel {
             let text = " \(l.text) "
-            sizeLabel.string = text
-            let size = Self.textSize(text)
+            if text != sizeLabelText {
+                sizeLabelText = text
+                sizeLabel.string = text
+                sizeLabelSize = Self.textSize(text)
+            }
             let y = l.rect.maxY + 4 < b.height - 16 ? l.rect.maxY + 4 : l.rect.minY + 4
-            sizeLabel.frame = CGRect(x: l.rect.minX, y: y, width: size.width, height: size.height)
+            sizeLabel.frame = CGRect(x: l.rect.minX, y: y, width: sizeLabelSize.width, height: sizeLabelSize.height)
             sizeLabel.isHidden = false
         } else { sizeLabel.isHidden = true }
 
@@ -362,6 +400,11 @@ final class ChromeView: PassThroughView {
         magLabel.isHidden = false
     }
     private var magLabelSize = CGSize.zero
+    private var sizeLabelText = ""
+    private var sizeLabelSize = CGSize.zero
+    private static let labelAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    ]
     #if SHAREX_E2E
     /// E2E seam: what the loupe shows (visible, frame in view points, label, sampled unit rect, source size).
     var e2eLoupe: (visible: Bool, frame: CGRect, label: String, contentsRect: CGRect, source: CGSize) {
@@ -387,7 +430,7 @@ final class ChromeView: PassThroughView {
     }
 
     private static func textSize(_ t: String) -> CGSize {
-        let size = NSAttributedString(string: t, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)]).size()
+        let size = NSAttributedString(string: t, attributes: labelAttributes).size()
         return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
