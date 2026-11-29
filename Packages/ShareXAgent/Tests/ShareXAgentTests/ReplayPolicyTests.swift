@@ -6,29 +6,24 @@ struct ReplayPolicyTests {
     private let display = CaptureTarget(token: "display", kind: .display, name: "Test", widthPoints: 1920, heightPoints: 1080, pixelScale: 2)
     private let selection = CaptureSelection(target: "display")
 
-    private func refusal(_ id: UUID, _ code: AgentErrorCode) -> AgentResponse {
-        .failure(id, AgentFailure(code, "Refused."))
+    private func keeps(_ command: AgentCommand, _ id: UUID, succeeded: Bool = false,
+                       requestSessionExists: Bool = false, targetSession: CaptureSession? = nil) -> Bool {
+        RequestReplayPolicy.keepsResult(of: command, requestID: id, succeeded: succeeded,
+                                        requestSessionExists: requestSessionExists, targetSession: targetSession)
     }
 
-    @Test func refusalThatLeftNoSessionRunsAgainOnRetry() {
+    // The decision takes no failure code. Only the state that the request left on disk decides it.
+    @Test func failureThatLeftNoSessionRunsAgainOnRetry() {
         let id = UUID()
-        let commands: [AgentCommand] = [.recordingStart(selection, RecordingOptions()), .screenshot(selection, sessionID: nil)]
-        let codes: [AgentErrorCode] = [.busy, .permissionDenied, .diskFull, .limitReached, .targetNotFound]
-        for command in commands {
-            for code in codes {
-                #expect(!RequestReplayPolicy.keepsResponse(refusal(id, code), to: command, requestSessionExists: false, targetSession: nil))
-            }
+        for command: AgentCommand in [.recordingStart(selection, RecordingOptions()), .screenshot(selection, sessionID: nil)] {
+            #expect(!keeps(command, id, requestSessionExists: false, targetSession: nil))
         }
     }
 
     @Test func failureAfterTheSessionFolderExistsIsReplayed() {
         let id = UUID()
-        let commands: [AgentCommand] = [.recordingStart(selection, RecordingOptions()), .screenshot(selection, sessionID: nil)]
-        let codes: [AgentErrorCode] = [.startupTimeout, .captureFailed, .permissionDenied, .storageFailed]
-        for command in commands {
-            for code in codes {
-                #expect(RequestReplayPolicy.keepsResponse(refusal(id, code), to: command, requestSessionExists: true, targetSession: nil))
-            }
+        for command: AgentCommand in [.recordingStart(selection, RecordingOptions()), .screenshot(selection, sessionID: nil)] {
+            #expect(keeps(command, id, requestSessionExists: true, targetSession: nil))
         }
     }
 
@@ -39,7 +34,7 @@ struct ReplayPolicyTests {
             .recordingStop(session), .sessionMark(session, label: "step", outcome: nil)
         ]
         for command in commands {
-            #expect(RequestReplayPolicy.keepsResponse(.success(id, .object([:])), to: command, requestSessionExists: false, targetSession: nil))
+            #expect(keeps(command, id, succeeded: true, requestSessionExists: false, targetSession: nil))
         }
     }
 
@@ -48,10 +43,10 @@ struct ReplayPolicyTests {
         var session = CaptureSession(source: display, selection: selection)
         let command = AgentCommand.screenshot(selection, sessionID: session.id)
         session.artifacts = [CaptureArtifact(kind: .recording, state: .completed), CaptureArtifact(kind: .screenshot, state: .completed)]
-        #expect(!RequestReplayPolicy.keepsResponse(refusal(id, .limitReached), to: command, requestSessionExists: false, targetSession: session))
-        #expect(!RequestReplayPolicy.keepsResponse(refusal(id, .storageFailed), to: command, requestSessionExists: false, targetSession: nil))
+        #expect(!keeps(command, id, requestSessionExists: false, targetSession: session))
+        #expect(!keeps(command, id, requestSessionExists: false, targetSession: nil))
         session.artifacts.append(CaptureArtifact(id: id, kind: .screenshot, state: .failed))
-        #expect(RequestReplayPolicy.keepsResponse(refusal(id, .captureFailed), to: command, requestSessionExists: false, targetSession: session))
+        #expect(keeps(command, id, requestSessionExists: false, targetSession: session))
     }
 
     @Test func markerFailureIsReplayedOnlyWhenItsMarkerWasRecorded() {
@@ -59,10 +54,10 @@ struct ReplayPolicyTests {
         var session = CaptureSession(source: display, selection: selection)
         let command = AgentCommand.sessionMark(session.id, label: "login", outcome: .passed)
         session.markers = [SessionMarker(label: "earlier step")]
-        #expect(!RequestReplayPolicy.keepsResponse(refusal(id, .limitReached), to: command, requestSessionExists: false, targetSession: session))
-        #expect(!RequestReplayPolicy.keepsResponse(refusal(id, .sessionNotFound), to: command, requestSessionExists: false, targetSession: nil))
+        #expect(!keeps(command, id, requestSessionExists: false, targetSession: session))
+        #expect(!keeps(command, id, requestSessionExists: false, targetSession: nil))
         session.markers.append(SessionMarker(id: id, label: "login", outcome: .passed))
-        #expect(RequestReplayPolicy.keepsResponse(refusal(id, .storageFailed), to: command, requestSessionExists: false, targetSession: session))
+        #expect(keeps(command, id, requestSessionExists: false, targetSession: session))
     }
 
     @Test func failedStopIsNeverReplayed() {
@@ -70,8 +65,8 @@ struct ReplayPolicyTests {
         var session = CaptureSession(source: display, selection: selection, options: RecordingOptions())
         session.state = .finalizing
         let command = AgentCommand.recordingStop(session.id)
-        #expect(!RequestReplayPolicy.keepsResponse(refusal(id, .storageFailed), to: command, requestSessionExists: false, targetSession: session))
-        #expect(!RequestReplayPolicy.keepsResponse(refusal(id, .sessionNotFound), to: command, requestSessionExists: false, targetSession: nil))
+        #expect(!keeps(command, id, requestSessionExists: false, targetSession: session))
+        #expect(!keeps(command, id, requestSessionExists: false, targetSession: nil))
     }
 
     @Test func onlyCheckpointAndMarkerCommandsNameATargetSession() {

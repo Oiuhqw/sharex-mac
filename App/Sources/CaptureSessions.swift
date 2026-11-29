@@ -108,17 +108,29 @@ actor CaptureSessions {
         requestCount += 1
     }
 
-    func settle(_ request: AgentRequest, command: AgentCommand, response: AgentResponse) throws {
+    /// Stores the result when a retry must return it again, and removes the accepted record when a retry must run again.
+    /// The reply states which of the two occurred.
+    func settle(_ request: AgentRequest, command: AgentCommand, outcome: Result<JSONValue, AgentFailure>) throws -> AgentResponse {
         var status = stat()
-        let keeps = RequestReplayPolicy.keepsResponse(response, to: command,
-            requestSessionExists: lstat(directory(request.id).path, &status) == 0,
-            targetSession: RequestReplayPolicy.targetSession(of: command).flatMap { try? load($0) })
+        let response: AgentResponse
+        let keeps: Bool
+        switch outcome {
+        case .success(let value):
+            keeps = true
+            response = .success(request.id, value)
+        case .failure(let failure):
+            keeps = RequestReplayPolicy.keepsResult(of: command, requestID: request.id, succeeded: false,
+                requestSessionExists: lstat(directory(request.id).path, &status) == 0,
+                targetSession: RequestReplayPolicy.targetSession(of: command).flatMap { try? load($0) })
+            response = .failure(request.id, failure, stored: keeps)
+        }
         if keeps {
             try atomicJSON(RequestRecord(request: request, response: response), to: requestURL(request.id))
         } else {
             guard unlink(requestURL(request.id).path) == 0 || errno == ENOENT else { throw storageError("Cannot discard the request record") }
             requestCount -= 1
         }
+        return response
     }
 
     func artifactURL(sessionID: UUID, artifactID: UUID, extension suffix: String) throws -> URL {
@@ -201,7 +213,7 @@ actor CaptureSessions {
             if let modified, RequestReplayPolicy.recordExpired(modifiedAt: modified), unlink(url.path) == 0 { continue }
             requestCount += 1
             guard var record = try? read(RequestRecord.self, at: url), record.response == nil else { continue }
-            record.response = .failure(record.request.id, AgentFailure(.interrupted, "This request was accepted before ShareX restarted. Inspect the session manifests; this request will not run again."))
+            record.response = .failure(record.request.id, AgentFailure(.interrupted, "ShareX accepted this request and then restarted. Inspect the session manifests. The request does not run again."), stored: true)
             try? atomicJSON(record, to: url)
         }
     }

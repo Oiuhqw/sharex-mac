@@ -70,7 +70,7 @@ public struct LocalAgentClient: Sendable {
             var code: Int32 = 0
             var length = socklen_t(MemoryLayout<Int32>.size)
             guard getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &length) == 0, code == 0 else {
-                throw AgentFailure(.startupTimeout, "Cannot connect to ShareX. Open the app and check Settings > Agents.")
+                throw AgentFailure(.unavailable, "Cannot connect to ShareX. Open the app and check Settings > Agents.")
             }
         }
         try verifyPeer(descriptor)
@@ -191,11 +191,11 @@ public final class LocalAgentServer: @unchecked Sendable {
                         let completion = ResponseBox()
                         Task { completion.finish(await handler(request)) }
                         guard completion.ready.wait(timeout: .now() + 60) == .success, let value = completion.get() else {
-                            throw AgentFailure(.startupTimeout, "The operation is still pending. Retry with the same request ID.")
+                            throw AgentFailure(.timeout, "The operation is still in progress. Send the same request again to get its result.")
                         }
                         response = value
-                    } catch let failure as AgentFailure { response = .failure(request.id, failure) }
-                    catch { response = .failure(request.id, AgentFailure(.internalError, error.localizedDescription)) }
+                    } catch let failure as AgentFailure { response = .failure(request.id, failure, stored: false) }
+                    catch { response = .failure(request.id, AgentFailure(.internalError, error.localizedDescription), stored: false) }
                     let encoded = try JSONEncoder().encode(response)
                     guard encoded.count <= 8 * 1024 * 1024 else { throw AgentFailure(.limitReached, "Response exceeds transport limit.") }
                     try writeFrame(encoded, client, deadline: Deadline(seconds: 5))
@@ -222,8 +222,11 @@ private struct Deadline {
     }
 }
 
+private let replyTimeout = AgentFailure(.timeout, "ShareX did not reply before the deadline. The request can still be in progress.")
+private let connectionLost = AgentFailure(.connectionLost, "The connection to ShareX closed before the reply arrived. The result is unknown.")
+
 private func socketFailure(_ action: String) -> AgentFailure {
-    AgentFailure(.startupTimeout, "\(action): \(String(cString: strerror(errno))). Open ShareX and check Settings > Agents.")
+    AgentFailure(.unavailable, "\(action): \(String(cString: strerror(errno))). Open ShareX and check Settings > Agents.")
 }
 
 private func makeSocket() throws -> Int32 {
@@ -282,13 +285,13 @@ private func verifyPeer(_ descriptor: Int32) throws {
 private func waitFor(_ descriptor: Int32, event: Int16, deadline: Deadline) throws {
     while true {
         let remaining = deadline.milliseconds
-        guard remaining > 0 else { throw AgentFailure(.startupTimeout, "Local capture timed out. Retry with the same request ID.") }
+        guard remaining > 0 else { throw replyTimeout }
         var item = pollfd(fd: descriptor, events: event, revents: 0)
         let result = poll(&item, 1, remaining)
         if result < 0 && errno == EINTR { continue }
-        guard result > 0 else { throw AgentFailure(.startupTimeout, "Local capture timed out. Retry with the same request ID.") }
+        guard result > 0 else { throw replyTimeout }
         if item.revents & event != 0 { return }
-        throw AgentFailure(.interrupted, "The local agent connection closed. Retry with the same request ID.")
+        throw connectionLost
     }
 }
 
@@ -300,7 +303,7 @@ private func readBytes(_ count: Int, _ descriptor: Int32, deadline: Deadline) th
             try waitFor(descriptor, event: Int16(POLLIN), deadline: deadline)
             let received = recv(descriptor, buffer.baseAddress!.advanced(by: offset), count - offset, 0)
             if received < 0 && (errno == EINTR || errno == EAGAIN) { continue }
-            guard received > 0 else { throw AgentFailure(.interrupted, "The local agent connection ended before the response completed.") }
+            guard received > 0 else { throw connectionLost }
             offset += received
         }
     }

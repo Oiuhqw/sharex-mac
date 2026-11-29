@@ -70,7 +70,7 @@ public enum AgentCLI {
         case .invalidRequest, .unsupportedVersion: return 2
         case .disabled, .permissionDenied: return 3
         case .busy: return 4
-        case .startupTimeout: return 5
+        case .unavailable, .connectionLost, .timeout, .startupTimeout: return 5
         default: return 1
         }
     }

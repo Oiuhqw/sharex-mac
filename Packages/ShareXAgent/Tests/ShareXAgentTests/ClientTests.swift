@@ -44,7 +44,8 @@ import Testing
 
 @Test func cliExitCodesIdentifySetupAndUsage() {
     #expect(AgentCLI.exitCode(for: nil) == 0)
-    for (code, exit): (AgentErrorCode, Int32) in [(.captureFailed, 1), (.invalidRequest, 2), (.disabled, 3), (.permissionDenied, 3), (.busy, 4), (.startupTimeout, 5)] {
+    for (code, exit): (AgentErrorCode, Int32) in [(.captureFailed, 1), (.invalidRequest, 2), (.disabled, 3), (.permissionDenied, 3), (.busy, 4), (.startupTimeout, 5),
+        (.unavailable, 5), (.connectionLost, 5), (.timeout, 5), (.interrupted, 1)] {
         #expect(AgentCLI.exitCode(for: AgentFailure(code, "test")) == exit)
     }
 }
@@ -120,7 +121,7 @@ private let dottedNames = ["targets.list", "recording.start", "recording.status"
     var received: AgentRequest?
     let server = try initializedServer { request in
         received = request
-        return .failure(request.id, AgentFailure(.disabled, "Enable local agent access."))
+        return .failure(request.id, AgentFailure(.disabled, "Enable local agent access."), stored: false)
     }
     let response = try rpc(server, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"screenshot\",\"arguments\":{\"target\":\"display\",\"requestID\":\"\(id.uuidString)\"}}}")
     #expect(received?.id == id)

@@ -64,14 +64,38 @@ public struct AgentRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// Each code names one cause. `RetryAdvice` in the reply, not the code, says which request ID to use next.
 public enum AgentErrorCode: String, Codable, Sendable {
     case invalidRequest = "invalid_request", unsupportedVersion = "unsupported_version"
     case disabled, permissionDenied = "permission_denied", busy
     case targetNotFound = "target_not_found", targetChanged = "target_changed"
     case sessionNotFound = "session_not_found", requestConflict = "request_conflict"
-    case interrupted, diskFull = "disk_full", limitReached = "limit_reached"
+    case diskFull = "disk_full", limitReached = "limit_reached"
     case captureFailed = "capture_failed", recordingFailed = "recording_failed"
-    case startupTimeout = "startup_timeout", storageFailed = "storage_failed", internalError = "internal_error"
+    case storageFailed = "storage_failed", internalError = "internal_error"
+    /// ShareX stopped accepted work before it finished: a quit, a restart, maintenance, or a stop during recording startup.
+    case interrupted
+    /// A recording did not receive its first complete frame before the startup deadline.
+    case startupTimeout = "startup_timeout"
+    /// The client cannot reach the app, or the app is closing and accepts no new work.
+    case unavailable
+    /// The connection closed before the reply arrived. The result of the request is unknown.
+    case connectionLost = "connection_lost"
+    /// No reply arrived before the deadline. The request can still be in progress.
+    case timeout
+}
+
+/// The request ID to use when a caller tries again after a failure. It does not promise that the next try succeeds.
+public enum RetryAdvice: String, Codable, Sendable {
+    /// No final result is stored for the request ID. Correct the cause, then send the request again with the same ID.
+    case sameRequestID = "same_request_id"
+    /// The request ID is finished. It returns this result again, or it belongs to other content. Use a new ID for new work.
+    case newRequestID = "new_request_id"
+
+    /// - Parameter stored: A final result for the request ID is in the request store.
+    public init(for failure: AgentFailure, stored: Bool) {
+        self = stored || failure.code == .requestConflict ? .newRequestID : .sameRequestID
+    }
 }
 
 public struct AgentFailure: Error, Codable, Equatable, Sendable, LocalizedError {
@@ -87,15 +111,24 @@ public struct AgentResponse: Codable, Equatable, Sendable {
     public let ok: Bool
     public let result: JSONValue?
     public let error: AgentFailure?
+    /// Set on every failure. A failure that an earlier version stored has none until `replayed` adds it.
+    public let retry: RetryAdvice?
 
-    private init(id: UUID, result: JSONValue?, error: AgentFailure?) {
-        version = 1; self.id = id; ok = error == nil; self.result = result; self.error = error
+    private init(id: UUID, result: JSONValue?, error: AgentFailure?, retry: RetryAdvice?) {
+        version = 1; self.id = id; ok = error == nil; self.result = result; self.error = error; self.retry = retry
     }
 
     public static func success(_ id: UUID, _ result: JSONValue) -> AgentResponse {
-        AgentResponse(id: id, result: result, error: nil)
+        AgentResponse(id: id, result: result, error: nil, retry: nil)
     }
-    public static func failure(_ id: UUID, _ error: AgentFailure) -> AgentResponse {
-        AgentResponse(id: id, result: nil, error: error)
+    /// - Parameter stored: A final result for the request ID is in the request store.
+    public static func failure(_ id: UUID, _ error: AgentFailure, stored: Bool) -> AgentResponse {
+        AgentResponse(id: id, result: nil, error: error, retry: RetryAdvice(for: error, stored: stored))
+    }
+
+    /// A reply that was read from the request store. A stored failure always finishes its request ID.
+    public var replayed: AgentResponse {
+        guard let error else { return self }
+        return .failure(id, error, stored: true)
     }
 }

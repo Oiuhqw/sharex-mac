@@ -33,19 +33,37 @@ class ResponseTests(unittest.TestCase):
             DRIVER.decode_response(self.response, str(uuid.uuid4()))
 
     def test_does_not_accept_an_expected_error_as_capture_success(self):
-        response = {"version": 1, "id": self.request_id, "ok": False,
+        response = {"version": 1, "id": self.request_id, "ok": False, "retry": "same_request_id",
                     "error": {"code": "permission_denied", "message": "Grant Screen Recording permission."}}
         with self.assertRaisesRegex(DRIVER.Failure, "Agent operation failed"):
             DRIVER.decode_response(response)
         self.assertEqual(DRIVER.decode_response(response, error="permission_denied")["code"], "permission_denied")
 
     def test_rejects_wrong_error_and_missing_message(self):
-        response = {"version": 1, "id": self.request_id, "ok": False,
+        response = {"version": 1, "id": self.request_id, "ok": False, "retry": "same_request_id",
                     "error": {"code": "busy", "message": ""}}
         with self.assertRaisesRegex(DRIVER.Failure, "Expected permission_denied"):
             DRIVER.decode_response(response, error="permission_denied")
         with self.assertRaisesRegex(DRIVER.Failure, "actionable message"):
             DRIVER.decode_response(response, error="busy")
+
+    def test_failure_must_state_which_request_id_to_use_next(self):
+        def failure(code, retry=None):
+            response = {"version": 1, "id": self.request_id, "ok": False, "error": {"code": code, "message": "Cause."}}
+            return {**response, "retry": retry} if retry else response
+        for retry in (None, "later"):
+            with self.assertRaisesRegex(DRIVER.Failure, "which request ID to use next"):
+                DRIVER.decode_response(failure("capture_failed", retry), error="capture_failed")
+        # The store decides the advice for a capture failure, so both values are valid.
+        for retry in ("same_request_id", "new_request_id"):
+            self.assertEqual(DRIVER.decode_response(failure("capture_failed", retry), error="capture_failed")["code"], "capture_failed")
+        # A refusal never finishes its request ID, and a conflicting request ID is always finished.
+        with self.assertRaisesRegex(DRIVER.Failure, "busy must advise same_request_id"):
+            DRIVER.decode_response(failure("busy", "new_request_id"), error="busy")
+        with self.assertRaisesRegex(DRIVER.Failure, "request_conflict must advise new_request_id"):
+            DRIVER.decode_response(failure("request_conflict", "same_request_id"), error="request_conflict")
+        with self.assertRaisesRegex(DRIVER.Failure, "successful response carries retry advice"):
+            DRIVER.decode_response({**self.response, "retry": "same_request_id"}, self.request_id)
 
 
 def png_header(width, height):

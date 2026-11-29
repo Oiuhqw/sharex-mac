@@ -138,7 +138,7 @@ final class AgentCaptureService {
                 return .success(request.id, try JSONValue.encode(capabilities))
             }
             guard enabled else { throw AgentFailure(.disabled, "Enable agent capture in ShareX Settings before using capture tools.") }
-            guard !shuttingDown else { throw AgentFailure(.interrupted, "ShareX is shutting down.") }
+            guard !shuttingDown else { throw AgentFailure(.unavailable, "ShareX is closing and accepts no new work. Open it again, then retry.") }
             try await startStorage()
             guard enabled, !shuttingDown else { throw AgentFailure(.disabled, "Agent capture is disabled.") }
             if let pending = requests[request.id] {
@@ -150,27 +150,25 @@ final class AgentCaptureService {
             let task = Task<AgentResponse, Never> { @MainActor in
                 do {
                     if let saved = try await sessions.request(request.id) {
-                        guard saved.request == request else { return .failure(request.id, AgentFailure(.requestConflict, "This request ID was already used with different command content.")) }
-                        return saved.response ?? .failure(request.id, AgentFailure(.interrupted, "This request was accepted but has no committed result. It will not run again."))
+                        guard saved.request == request else { return .failure(request.id, AgentFailure(.requestConflict, "This request ID was already used with different command content."), stored: true) }
+                        return saved.response?.replayed ?? .failure(request.id, AgentFailure(.interrupted, "ShareX accepted this request and stopped before it stored a result. The request does not run again."), stored: true)
                     }
                     try await sessions.accept(request)
-                } catch { return .failure(request.id, Self.failure(error, defaultCode: .storageFailed)) }
-                let response: AgentResponse
-                do { response = .success(request.id, try await run(command, requestID: request.id)) }
-                catch { response = .failure(request.id, Self.failure(error)) }
-                do {
-                    try await sessions.settle(request, command: command, response: response)
-                    return response
-                } catch {
-                    return .failure(request.id, Self.failure(error, defaultCode: .storageFailed))
-                }
+                } catch { return .failure(request.id, Self.failure(error, defaultCode: .storageFailed), stored: false) }
+                let outcome: Result<JSONValue, AgentFailure>
+                do { outcome = .success(try await run(command, requestID: request.id)) }
+                catch { outcome = .failure(Self.failure(error)) }
+                do { return try await sessions.settle(request, command: command, outcome: outcome) }
+                // The accepted record stays without a result, so this request ID does not run again.
+                catch { return .failure(request.id, Self.failure(error, defaultCode: .storageFailed), stored: true) }
             }
             requests[request.id] = PendingRequest(request: request, task: task)
             let response = await task.value
             requests[request.id] = nil
             await refreshStorage()
             return response
-        } catch { return .failure(request.id, Self.failure(error)) }
+        // Every failure that reaches this point occurred before ShareX accepted the request.
+        } catch { return .failure(request.id, Self.failure(error), stored: false) }
     }
 
     private func startStorage() async throws {

@@ -19,7 +19,7 @@ public final class MCPServer {
             var schema = definition.inputSchema
             if case .object(var object) = schema, case .object(var properties) = object["properties"] {
                 properties["requestID"] = .object(["type": .string("string"), "format": .string("uuid"),
-                    "description": .string("Optional retry UUID. Reuse this value with identical arguments after a timeout. Save it before capture starts.")])
+                    "description": .string("Optional retry UUID. Save it before capture starts. After a failure, the reply field retry says to reuse it (same_request_id) or to send a new one (new_request_id).")])
                 object["properties"] = .object(properties)
                 schema = .object(object)
             }
@@ -62,7 +62,7 @@ public final class MCPServer {
             return result(requestID, .object(["protocolVersion": .string(Self.versions.contains(version) ? version : Self.versions[0]),
                 "capabilities": .object(["tools": .object(["listChanged": .bool(false)])]),
                 "serverInfo": .object(["name": .string("sharex"), "version": .string("1.0.0")]),
-                "instructions": .string("Discover targets before capture. Keep session IDs and requestID values. Recording continues after this connection closes. Call recording_stop to finalize evidence. PNG and MP4 paths are local files.")]))
+                "instructions": .string("Discover targets before capture. Keep session IDs and requestID values. Recording continues after this connection closes. Call recording_stop to finalize evidence. PNG and MP4 paths are local files. A failed call has a retry field. same_request_id means correct the cause and repeat the call with the same requestID. new_request_id means that requestID is finished.")]))
         case "ping": return result(requestID, .object([:]))
         case "tools/list":
             guard phase == .ready else { return rpcError(requestID, -32000, "Complete initialization first.") }
@@ -86,8 +86,8 @@ public final class MCPServer {
             let command = AgentRequest(id: retryID, operation: operation, arguments: arguments)
             let response: AgentResponse
             do { _ = try OperationCatalog.validate(command); response = try request(command) }
-            catch let error as AgentFailure { response = .failure(retryID, error) }
-            catch { response = .failure(retryID, AgentFailure(.internalError, error.localizedDescription)) }
+            catch let error as AgentFailure { response = .failure(retryID, error, stored: false) }
+            catch { response = .failure(retryID, AgentFailure(.internalError, error.localizedDescription), stored: false) }
             do {
                 let structured = try JSONValue.encode(response)
                 let text = String(decoding: try JSONEncoder().encode(structured), as: UTF8.self)

@@ -49,7 +49,7 @@ private func readMessage(_ handle: FileHandle) throws -> JSONValue {
         if byte[0] == 10 { return try JSONDecoder().decode(JSONValue.self, from: data) }
         data.append(byte)
     }
-    throw AgentFailure(.startupTimeout, "MCP did not reply while stdin remained open.")
+    throw AgentFailure(.timeout, "MCP did not reply while stdin remained open.")
 }
 
 @Test func atomicFileCreatePreservesAcceptedBytes() throws {

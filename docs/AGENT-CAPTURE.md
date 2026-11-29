@@ -53,9 +53,9 @@ Use **Install CLI** in the Agents page to install the `sharex` command in `~/.lo
 ~/.local/bin/sharex targets list
 ```
 
-Each command prints one JSON response. A successful response has `ok: true` and a `result`. A failed response has `ok: false` and an `error` with a stable `code` and a message.
+Each command prints one JSON response. A successful response has `ok: true` and a `result`. A failed response has `ok: false`, an `error` with a stable `code` and a message, and a `retry` value. See [Retry a request](#retry-a-request).
 
-CLI exit codes are 0 for success, 1 for an operation failure, 2 for invalid arguments or version, 3 for disabled access or missing permission, 4 for a busy recorder, and 5 for a connection or startup deadline. MCP reports tool failures through `isError` and the structured response.
+CLI exit codes are 0 for success, 1 for an operation failure, 2 for invalid arguments or version, 3 for disabled access or missing permission, 4 for a busy recorder, and 5 when ShareX cannot be reached, the connection is lost, or a reply or recording startup deadline passes. MCP reports tool failures through `isError` and the structured response.
 
 Choose a target token from discovery. Tokens identify this app instance and expire after restart or a target change. Do not store them as long-term window identifiers.
 
@@ -93,11 +93,18 @@ REQUEST_ID="$(uuidgen)"
 ~/.local/bin/sharex recording start --target "$TARGET" --request-id "$REQUEST_ID"
 ```
 
-ShareX stores a result for a request ID only when the request created a session or an artifact. If ShareX refuses a request before work begins, it stores nothing for that ID. Examples are `busy`, `permission_denied`, `disk_full`, `limit_reached`, and a `target_not_found` that occurs before capture starts. Correct the cause, then retry with the same request ID. The request then runs.
+Every failed response has a `retry` value. It names the request ID to use when you try again. It does not promise that the next try succeeds. Read `code` and the message, and correct the cause first.
+
+| `retry` | Meaning | Action |
+| --- | --- | --- |
+| `same_request_id` | ShareX stored no final result for this request ID. | Correct the cause, then send the same request again with the same ID. If the first try completed, ShareX returns its stored result. |
+| `new_request_id` | This request ID is finished. ShareX returns the same result for it each time, or the ID belongs to a request with other arguments. | Use a new request ID for new work. |
+
+ShareX stores a result for a request ID only when the request created a session or an artifact. If ShareX refuses a request before work begins, it stores nothing for that ID. The same `code` can therefore come with either `retry` value. For example, `permission_denied` before capture starts comes with `same_request_id`. `permission_denied` after ShareX created the session comes with `new_request_id`.
 
 ShareX keeps a request record for 7 days. The first ShareX start after that time removes the record and its stored result. After the removal, a capture command (`screenshot`, `recording start`, `recording stop`, or `session mark`) that reuses a request ID that created a session returns `request_conflict` while that session is stored. ShareX does not change the session. Use a new request ID for new work.
 
-If ShareX accepted a request and an app restart interrupted it, the request ID returns `interrupted`. That request never runs again. Use a new request ID for new work.
+If ShareX accepted a request and then quit or restarted before it stored a result, the request ID returns `interrupted` with `new_request_id`. That request never runs again.
 
 ## Evidence and recording behavior
 
@@ -143,15 +150,18 @@ If a session folder has the wrong mode, the wrong owner, or a bad manifest, Shar
 | Result | Action |
 | --- | --- |
 | `disabled` | Enable local agent access in ShareX Settings. |
-| `permission_denied` | Grant ShareX Screen Recording permission, then reopen it if required. Then retry. The same request ID works when the failure occurs before capture starts. If the failure occurs later, ShareX stores it, so use a new request ID. |
+| `permission_denied` | Grant ShareX Screen Recording permission, then reopen it if required. Then retry with the request ID that `retry` names. |
 | `target_not_found` or `target_changed` | List targets again and select the intended source. |
-| `busy` | Wait for the active recording to end, or stop it. Then retry. The same request ID works, because ShareX stores no result for `busy`. |
+| `busy` | Wait for the active recording to end, or stop it. Then retry with the same request ID. |
 | `request_conflict` | Use the original arguments for a retry, or generate a new request ID for new work. If the message says that the request ID already created a session, the stored result is gone. Use a new request ID. |
 | `limit_reached` | Read the message. For the session limit, delete old captures in **Settings > Agents**, or delete session folders yourself. Then retry. You do not need to restart ShareX. For the stored request limit, quit and reopen ShareX, then retry. When ShareX starts, it deletes request records that are older than 7 days. |
-| `disk_full` | Free disk space, then retry. The same request ID works when the failure occurs before capture starts. If the failure occurs later, ShareX stores it, so use a new request ID. |
+| `disk_full` | Free disk space, then retry with the request ID that `retry` names. |
 | `storage_failed` | Read the folder path in the message. Make sure that your user owns the folder and that its mode is 700, for example with `chmod 700 '/path/from/message'`. Then retry. Other sessions keep working. |
-| `interrupted` | Preserve the failed session as incomplete evidence and start a new capture. |
-| `startup_timeout` with the message `ShareX did not become available.`, after an update from version 0.2.0 | Quit ShareX and open it again. The app that started before the update listens at the old socket location, and the CLI and MCP modes of the updated app cannot reach it. |
+| `interrupted` | ShareX stopped accepted work before it finished, because of a quit, a restart, maintenance, or a stop during recording startup. Preserve the failed session as incomplete evidence and start a new capture. |
+| `startup_timeout` | The recording received no complete frame in 12 seconds. Make sure that the target is visible, then start a new recording. |
+| `connection_lost` or `timeout` | The reply did not arrive. The request can be complete or in progress. Send the same request again with the same ID. ShareX returns the result and does not do the work twice. |
+| `unavailable` | ShareX is not running, is closing, or cannot be reached. Open ShareX and check **Settings > Agents**. Then retry with the same request ID. |
+| `unavailable` with the message `ShareX did not become available.`, after an update from version 0.2.0 | Quit ShareX and open it again. The app that started before the update listens at the old socket location, and the CLI and MCP modes of the updated app cannot reach it. |
 
 Screen Recording permission belongs to the installed app and its signature. Replacing an ad-hoc signed build can require a new permission grant. An SSH session or a machine without a logged-in graphical desktop is not a screen-capture host.
 

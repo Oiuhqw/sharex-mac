@@ -35,6 +35,11 @@ OPERATIONS = (
     "recording.status", "recording.stop", "session.mark", "artifacts.list",
 )
 TERMINAL = {"completed", "failed", "interrupted"}
+RETRY_ADVICE = {"same_request_id", "new_request_id"}
+# These codes give the same advice in every case. A request that ShareX refuses with one of the first three leaves
+# nothing under its request ID. A conflicting request ID belongs to other content.
+RETRY_BY_CODE = {"invalid_request": "same_request_id", "busy": "same_request_id", "session_not_found": "same_request_id",
+                 "request_conflict": "new_request_id"}
 COLORS = ((230, 32, 40), (32, 210, 80), (30, 80, 230), (240, 210, 40))
 ROOT = Path(__file__).resolve().parent
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -224,9 +229,14 @@ def decode_response(response, request_id=None, error=None):
         require(response.get("ok") is False and response.get("error", {}).get("code") == error,
                 f"Expected {error}, received {response}.")
         require(bool(response["error"].get("message")), "Failure has no actionable message.")
+        retry = response.get("retry")
+        require(retry in RETRY_ADVICE, f"Failure does not state which request ID to use next: {response}.")
+        require(error not in RETRY_BY_CODE or retry == RETRY_BY_CODE[error],
+                f"{error} must advise {RETRY_BY_CODE.get(error)}, received {retry}.")
         return response["error"]
     require(response.get("ok") is True and isinstance(response.get("result"), dict),
             f"Agent operation failed: {response}.")
+    require("retry" not in response, "A successful response carries retry advice.")
     return response["result"]
 
 
