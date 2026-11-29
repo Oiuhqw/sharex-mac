@@ -4,6 +4,7 @@ This folder holds the evidence that the current documents cite. Each report desc
 
 | Evidence | Covers | Location |
 | --- | --- | --- |
+| Click-through recording, safe uninstall, and optimization release | 0.3.0 | [PR 13](https://github.com/Oiuhqw/sharex-mac/pull/13), [release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.3.0) |
 | Agent capture validation | 0.2.1 | [Validation report](../docs/AGENT-CAPTURE-VALIDATION.md), [PR 9](https://github.com/Oiuhqw/sharex-mac/pull/9), [release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.2.1) |
 | First agent capture release | 0.2.0 | [PR 8](https://github.com/Oiuhqw/sharex-mac/pull/8), [release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.2.0) |
 | Capture and editor verification | 0.1.6 | [Verification report](capture-0.1.6/capture-polish-verification.md), [PR 7](https://github.com/Oiuhqw/sharex-mac/pull/7), [release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.1.6) |

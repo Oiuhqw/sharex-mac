@@ -47,6 +47,10 @@ ROOT = Path(__file__).resolve().parent
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PREVIEW_LONGEST_SIDE = 1568
 STORAGE_FIELDS = ("sessionCount", "sessionLimit", "unreadableSessions")
+CAPTION_FILE = "capture.srt"
+CAPTION_MILLISECONDS = 5000
+# A caption time has whole milliseconds. Python and Swift round a half millisecond in different directions.
+CAPTION_TOLERANCE = 0.0015
 
 
 class Failure(Exception):
@@ -94,6 +98,60 @@ def storage_counts(capabilities):
     require(all(type(value) is int and value >= 0 for value in counts.values()) and counts["sessionLimit"] > 0,
             f"Capabilities storage must hold non-negative integers {', '.join(STORAGE_FIELDS)}: {storage}.")
     return counts
+
+
+def srt_seconds(value):
+    try:
+        require(len(value) == 12 and value[2] + value[5] + value[8] == "::,", "")
+        return int(value[:2]) * 3600 + int(value[3:5]) * 60 + int(value[6:8]) + int(value[9:]) / 1000
+    except (Failure, ValueError) as problem:
+        raise Failure(f"Caption time {value!r} is not HH:MM:SS,mmm.") from problem
+
+
+def parse_srt(text):
+    """The cues of a SubRip file, each with its start and end in seconds and its text."""
+    require(text.endswith("\n") and not text.endswith("\n\n") and "\r" not in text,
+            "A caption file must end with one line feed and hold no carriage return.")
+    cues = []
+    for number, block in enumerate(text[:-1].split("\n\n"), start=1):
+        lines = block.split("\n")
+        require(len(lines) >= 3 and lines[0] == str(number) and all(lines[2:]),
+                f"Caption {number} must have its serial number, one time line, and text without a blank line.")
+        times = lines[1].split(" --> ")
+        require(len(times) == 2, f"Caption {number} has no time line.")
+        cues.append({"start": srt_seconds(times[0]), "end": srt_seconds(times[1]), "text": "\n".join(lines[2:])})
+    return cues
+
+
+def expected_captions(session, duration):
+    """The captions of a completed recording: one for each marker that falls inside the video."""
+    end = math.floor(duration * 1000)
+    notes = []
+    for order, marker in enumerate(session["markers"]):
+        offset = (marker["timestamp"] - session["startedAt"]) * 1000
+        if offset < end:
+            outcome = f" [{marker['outcome']}]" if marker.get("outcome") else ""
+            notes.append((round(max(0, offset)), order, marker["label"] + outcome))
+    notes.sort()
+    cues = []
+    for index, (at, _, text) in enumerate(notes):
+        later = next((other[0] for other in notes[index + 1:] if other[0] > at), end)
+        cues.append({"start": at / 1000, "end": min(at + CAPTION_MILLISECONDS, later, end) / 1000, "text": text})
+    return cues
+
+
+def captions_match(cues, expected):
+    return len(cues) == len(expected) and all(
+        cue["text"] == want["text"] and cue["start"] < cue["end"]
+        and abs(cue["start"] - want["start"]) <= CAPTION_TOLERANCE and abs(cue["end"] - want["end"]) <= CAPTION_TOLERANCE
+        for cue, want in zip(cues, expected))
+
+
+def window_placement(fixture):
+    """The display region that the fixture window covers, in the units of `region`."""
+    window, display = fixture["windowBounds"], fixture["displayBounds"]
+    return {"x": window["X"] - display["x"], "y": window["Y"] - display["y"],
+            "width": window["Width"], "height": window["Height"]}
 
 
 def png_size(data):
@@ -258,7 +316,8 @@ def media_expectation(fixture, target, mode, kind, stages, minimum=0, maximum=60
     display = fixture["displayBounds"]
     window_rect = (window["X"] - display["x"], window["Y"] - display["y"],
                    window["Width"], window["Height"])
-    if mode == "window":
+    if mode in ("window", "area"):
+        # An area capture is the display region that the window covers, so it shows the same pixels as the window.
         source = window_rect
     elif mode == "display":
         source = (0, 0, target["widthPoints"], target["heightPoints"])
@@ -645,9 +704,16 @@ class Run:
         require(self.window_target["widthPoints"] == 640 and self.window_target["heightPoints"] == 480,
                 "Window discovery does not report the fixture's actual logical dimensions.")
         require(self.window_target["pixelScale"] == self.geometry["scale"], "Fixture window pixel scale differs from discovery.")
+        require(self.window_target.get("display") == self.display_target["token"]
+                and self.window_target.get("displayRegion") == window_placement(self.geometry),
+                f"Window discovery does not give the fixture's display and the region that it covers there: {self.window_target}.")
+        require(not any("display" in target or "displayRegion" in target for target in targets if target["kind"] == "display"),
+                "A display target carries a window placement.")
         self.evidence.emit("targets_selected", window=self.window_target, display=self.display_target)
 
     def selection(self, mode):
+        if mode == "area":
+            return {"target": self.window_target["display"], "region": self.window_target["displayRegion"]}
         target = self.window_target if mode == "window" else self.display_target
         result = {"target": target["token"]}
         if mode == "region":
@@ -728,8 +794,31 @@ class Run:
                     "Completed session contains incomplete evidence.")
         self.sessions.append({"id": session["id"], "state": session["state"], "stopReason": session.get("stopReason"),
                               "acceptedFrames": session["acceptedFrames"], "droppedFrames": session["droppedFrames"],
-                              "artifacts": len(session["artifacts"]), "markers": len(session["markers"])})
+                              "artifacts": len(session["artifacts"]), "markers": len(session["markers"]),
+                              "captions": self.validate_captions(session)})
         require(directory.stat().st_mode & 0o077 == 0, "Session directory is accessible by other users.")
+
+    def validate_captions(self, session):
+        """Checks the caption file of each artifact against the session markers. Returns the number of captions."""
+        count = 0
+        for artifact in session["artifacts"]:
+            if artifact["kind"] != "recording" or artifact["state"] != "completed":
+                require("captionsPath" not in artifact, "A screenshot or an incomplete recording has captions.")
+                continue
+            expected = expected_captions(session, artifact["durationSeconds"])
+            captions = Path(artifact["path"]).parent / CAPTION_FILE
+            if not expected:
+                require("captionsPath" not in artifact and not captions.exists(),
+                        "A recording with no marker inside its video has a caption file.")
+                continue
+            require(artifact.get("captionsPath") == str(captions) and captions.is_file() and not captions.is_symlink()
+                    and captions.stat().st_mode & 0o077 == 0, "Recording captions are not a private file next to the video.")
+            cues = parse_srt(captions.read_text(encoding="utf-8"))
+            require(captions_match(cues, expected), f"Captions differ from the session markers: {cues} != {expected}.")
+            shutil.copyfile(captions, self.evidence.directory / f"{session['id']}-{artifact['id']}.srt")
+            self.evidence.emit("captions_checked", sessionID=session["id"], cues=cues)
+            count += len(cues)
+        return count
 
     def terminal(self, session_id, timeout=15):
         def state():
@@ -786,7 +875,7 @@ class Run:
                     "The app does not answer capabilities after a nested socket frame.")
             require(self.app.poll() is None, "The installed ShareX app exited after it answered capabilities.")
             step.update(frameBytes=len(frame), depth=400, pid=pid)
-        for mode, caller in (("window", self.cli), ("display", client.call), ("region", self.cli)):
+        for mode, caller in (("window", self.cli), ("display", client.call), ("region", self.cli), ("area", client.call)):
             with self.evidence.step(f"real_{mode}_png_and_no_interactive_side_effects"):
                 session = caller("screenshot", self.selection(mode))
                 require(session["state"] == "completed", "Screenshot did not complete.")
@@ -804,7 +893,6 @@ class Run:
             retry = self.cli("recording.start", options, request_id)
             require(retry["id"] == session_id, "Duplicate start created another session.")
             self.cli("recording.start", {**options, "fps": 30}, request_id, error="request_conflict")
-            client.call("recording.start", self.selection("display"), error="busy")
             checkpoint = self.cli("screenshot", {**self.selection("window"), "sessionID": session_id})
             self.validate_media(checkpoint, "window", "screenshot", [0])
             client.close()
@@ -830,6 +918,40 @@ class Run:
             step["media"] = self.validate_media(completed, "window", "recording", [0, 1, 2], minimum=2.5)
             require(client.call("artifacts.list", {"sessionID": session_id}) == completed, "Artifacts listing differs from finalization.")
             self.validate_manifest(completed)
+            require(self.sessions[-1]["captions"] == 1, "The marker of the recording did not become one caption.")
+            self.unchanged()
+        with self.evidence.step("window_and_its_display_area_record_together_with_captions") as step:
+            self.control("stage", stage=0)
+            window = client.call("recording.start", {**self.selection("window"), "fps": 15, "maxDurationSeconds": 30})
+            area = self.cli("recording.start", {**self.selection("area"), "fps": 15, "maxDurationSeconds": 30})
+            require(window["state"] == "recording" and area["state"] == "recording" and window["id"] != area["id"],
+                    "A second recording did not start while the first one ran.")
+            require(self.cli("capabilities")["activeSessionIDs"] == [window["id"], area["id"]],
+                    "Capabilities do not list both recordings, oldest first.")
+            labels = ["Stage 0 is on the screen", "Stage 1 is on the screen", "Stage 2 is on the screen"]
+            client.call("session.mark", {"sessionID": area["id"], "label": labels[0]})
+            time.sleep(0.9)
+            self.control("stage", stage=1)
+            self.cli("session.mark", {"sessionID": area["id"], "label": labels[1], "outcome": "passed"})
+            time.sleep(1.2)
+            self.control("stage", stage=2)
+            client.call("session.mark", {"sessionID": area["id"], "label": labels[2], "outcome": "unknown"})
+            time.sleep(0.9)
+            window = self.cli("recording.stop", {"sessionID": window["id"]})
+            require(window["state"] == "completed", "The window recording did not complete beside the area recording.")
+            require(self.cli("capabilities")["activeSessionIDs"] == [area["id"]]
+                    and client.call("recording.status", {"sessionID": area["id"]})["state"] == "recording",
+                    "The stop of one recording ended the other recording.")
+            area = client.call("recording.stop", {"sessionID": area["id"]})
+            require(area["state"] == "completed" and self.cli("capabilities")["activeSessionIDs"] == [],
+                    "The area recording did not complete, or its slot was not released.")
+            step["media"] = self.validate_media(area, "area", "recording", [0, 1, 2], minimum=2.5, maximum=12)
+            step["windowMedia"] = self.validate_media(window, "window", "recording", [0, 1, 2], minimum=2.5, maximum=12)
+            self.validate_manifest(window)
+            require(self.sessions[-1]["captions"] == 0, "A recording without markers has captions.")
+            self.validate_manifest(area)
+            require(self.sessions[-1]["captions"] == 3 and [marker["label"] for marker in area["markers"]] == labels,
+                    "The three markers of the area recording did not become three captions.")
             self.unchanged()
         for mode, start_call, stop_call in (("display", self.cli, client.call), ("region", client.call, self.cli)):
             with self.evidence.step(f"real_{mode}_mp4_cross_client_finalization") as step:
@@ -842,11 +964,18 @@ class Run:
                 self.validate_manifest(completed)
                 self.unchanged()
         with self.evidence.step("busy_start_runs_again_with_the_same_request_id") as step:
+            limit = self.capabilities["limits"].get("maxConcurrentRecordings")
+            require(type(limit) is int and limit > 1, "Capabilities do not report a limit of more than one recording at one time.")
             self.control("stage", stage=0)
             first = client.call("recording.start", {**self.selection("window"), "fps": 15, "maxDurationSeconds": 30})
+            fillers = [self.cli("recording.start", {**self.selection("region"), "fps": 15, "maxDurationSeconds": 30})
+                       for _ in range(limit - 1)]
             retry_id = str(uuid.uuid4())
             options = {**self.selection("display"), "fps": 15, "maxDurationSeconds": 30}
-            self.cli("recording.start", options, retry_id, error="busy")
+            refusal = self.cli("recording.start", options, retry_id, error="busy")
+            require(all(session["id"] in refusal["message"] for session in (first, *fillers)),
+                    "The busy refusal does not name the active sessions.")
+            step["limit"] = limit
             time.sleep(1.2)
             first = client.call("recording.stop", {"sessionID": first["id"]})
             require(first["state"] == "completed", "The recording that made the retry busy did not complete.")
@@ -861,6 +990,12 @@ class Run:
             require(retried["state"] == "completed", "The retried recording did not complete.")
             step["media"] = self.validate_media(retried, "display", "recording", [0], minimum=1, maximum=8)
             self.validate_manifest(retried)
+            for filler in fillers:
+                ended = self.cli("recording.stop", {"sessionID": filler["id"]})
+                require(ended["state"] == "completed", "A recording that ran beside the others did not complete.")
+                self.validate_media(ended, "region", "recording", [0], minimum=2, maximum=20)
+                self.validate_manifest(ended)
+            require(self.cli("capabilities")["activeSessionIDs"] == [], "A stopped recording kept its slot.")
             self.unchanged()
         with self.evidence.step("static_window_recording_covers_explicit_stop") as step:
             self.control("stage", stage=0)
@@ -1057,6 +1192,7 @@ def main():
                                  "failedSteps": sum(step["status"] == "failed" for step in evidence.steps),
                                  "blockedSteps": sum(step["status"] == "blocked" for step in evidence.steps),
                                  "sessions": len(run.sessions), "artifacts": sum(session["artifacts"] for session in run.sessions),
+                                 "captions": sum(session["captions"] for session in run.sessions),
                                  "sourceStalls": sum(bool((step.get("media") or {}).get("sourceStall")) for step in evidence.steps),
                                  "metricSamples": len(samples),
                                  "peakRSSKiB": max((sample["rssKiB"] for sample in samples), default=None),

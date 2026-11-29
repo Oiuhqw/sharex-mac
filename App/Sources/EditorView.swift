@@ -23,6 +23,9 @@ final class EditorView: NSView {
     private var liveView: LiveMarkView?
     private let chrome: ChromeView
     private var moveArea: NSTrackingArea?
+    private var lastCursorPhase: Phase?
+    private var lastCursorTool: Tool?
+    private var lastCursorToolbarFrame: CGRect = .null
     var toolbarBottom: CGFloat { toolbar.frame.maxY }
 
     init(frame: CGRect, session: EditorSession, viewport: CGRect, image: CGImage, showMagnifier: Bool, safeTop: CGFloat = 4) {
@@ -154,8 +157,12 @@ final class EditorView: NSView {
         toolbar.sync(); toolbar.fit(maxWidth: max(1, bounds.width - 8))
         toolbar.layoutSubtreeIfNeeded()
         let size = toolbar.fittingSize
-        toolbar.frame = CGRect(x: max(4, (bounds.width - size.width) / 2), y: safeTop, width: size.width, height: size.height)
-        window?.invalidateCursorRects(for: self)
+        let nextToolbarFrame = CGRect(x: max(4, (bounds.width - size.width) / 2), y: safeTop, width: size.width, height: size.height)
+        if toolbar.frame != nextToolbarFrame { toolbar.frame = nextToolbarFrame }
+        if lastCursorPhase != phase || lastCursorTool != tool || lastCursorToolbarFrame != toolbar.frame {
+            lastCursorPhase = phase; lastCursorTool = tool; lastCursorToolbarFrame = toolbar.frame
+            window?.invalidateCursorRects(for: self)
+        }
         chrome.reservedTop = toolbar.frame.maxY + 4
         refreshChrome()
     }

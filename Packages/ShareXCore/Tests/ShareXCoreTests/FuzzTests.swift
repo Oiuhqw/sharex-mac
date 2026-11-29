@@ -274,4 +274,91 @@ final class FuzzTests: XCTestCase {
             counted += 1
         }
     }
+
+    func testPathologicalGeometryAndPixelRectNeverTrap() {
+        var rng = SplitMix64(fuzzSeed &+ 8)
+        let extremes: [CGFloat] = [
+            -.infinity, -.greatestFiniteMagnitude, -1e300, -1e20, -1, -1e-300, -0.0,
+            0, 1e-300, 1e-12, 0.5, 1, 2, 1e20, 1e300, .greatestFiniteMagnitude, .infinity, .nan
+        ]
+        let intExtremes = [Int.min, Int.min + 1, -1000, -1, 0, 1, 100, Int.max - 1, Int.max]
+        for i in 0..<(10_000 * fuzzScale) {
+            func pickCG() -> CGFloat { Bool.random(using: &rng) ? extremes.randomElement(using: &rng)! : rng.cg(-1e6...1e6) }
+            func pickInt() -> Int { Bool.random(using: &rng) ? intExtremes.randomElement(using: &rng)! : Int.random(in: -10_000...10_000, using: &rng) }
+            let r = CGRect(x: pickCG(), y: pickCG(), width: pickCG(), height: pickCG())
+            let sc = pickCG()
+            let p = Geometry.pixelRect(r, scale: sc)
+            _ = p.maxX; _ = p.maxY
+            _ = p.clamped(width: pickInt(), height: pickInt())
+            _ = p.flippedY(height: pickInt())
+            let w = max(1, Int.random(in: 1...8192, using: &rng)), h = max(1, Int.random(in: 1...8192, using: &rng))
+            if let cap = Geometry.capturePixels(r, scale: sc, width: w, height: h) {
+                XCTAssertTrue(cap.x >= 0 && cap.y >= 0 && cap.w > 0 && cap.h > 0 && cap.maxX <= w && cap.maxY <= h, "case \(i)")
+            }
+            if let cov = Geometry.fullyCoveredPixels(r, scale: sc, width: w, height: h) {
+                XCTAssertTrue(cov.x >= 0 && cov.y >= 0 && cov.w > 0 && cov.h > 0 && cov.maxX <= w && cov.maxY <= h, "case \(i)")
+            }
+            let pr = PixelRect(x: pickInt(), y: pickInt(), w: pickInt(), h: pickInt())
+            let adj = pr.adjusted(dx: pickInt(), dy: pickInt(), resizing: Bool.random(using: &rng), width: max(1, abs(pickInt() % 4096)), height: max(1, abs(pickInt() % 4096)))
+            if pr.w > 0 && pr.h > 0 && pr.x >= 0 && pr.y >= 0 {
+                XCTAssertGreaterThanOrEqual(adj.x, 0, "case \(i)")
+                XCTAssertGreaterThanOrEqual(adj.y, 0, "case \(i)")
+                XCTAssertGreaterThanOrEqual(adj.w, 1, "case \(i)")
+                XCTAssertGreaterThanOrEqual(adj.h, 1, "case \(i)")
+            }
+            _ = pr.intersection(p)
+            let pt = CGPoint(x: pickCG(), y: pickCG())
+            _ = Geometry.signedDistance(pt, toEllipse: r)
+            let kind = ShapeKind.allCases.randomElement(using: &rng)!
+            var mark = Annotation(id: 1, kind: kind, style: .defaults(for: kind), start: CGPoint(x: pickCG(), y: pickCG()), end: CGPoint(x: pickCG(), y: pickCG()))
+            if kind == .pen { mark.points = [pt, CGPoint(x: pickCG(), y: pickCG())] }
+            _ = mark.hit(pt, tolerance: pickCG())
+            counted += 1
+        }
+    }
+
+    func testSettingsDepthControlCharsAndUniqueFileNameBounds() {
+        for depth in [33, 64, 500] {
+            let nested = Data(("{\"a\":" + String(repeating: "[", count: depth) + String(repeating: "]", count: depth) + "}").utf8)
+            XCTAssertEqual(AppSettings.decode(nested), AppSettings())
+        }
+        for ascii in UInt8(0)...UInt8(0x1f) {
+            var bytes = Array("{\"toolStyles\":{\"a".utf8)
+            bytes.append(ascii)
+            bytes.append(contentsOf: "b\":{}}}".utf8)
+            XCTAssertEqual(AppSettings.decode(Data(bytes)), AppSettings())
+        }
+        for bad in [[UInt8(0xFF)], [0xC0, 0xAF], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80]] {
+            let payload = Data(Array("{\"saveFolder\":\"a".utf8) + bad + Array("b\"}".utf8))
+            XCTAssertFalse(AppSettings.isSafeJSON(payload))
+            XCTAssertEqual(AppSettings.decode(payload), AppSettings())
+        }
+        XCTAssertTrue(AppSettings.isSafeJSON(Data("{\"saveFolder\":\"/tmp/中文🎯\\uD83D\\uDE00\"}".utf8)))
+        XCTAssertFalse(AppSettings.isSafeJSON(Data("{\"saveFolder\":\"\\uD800\"}".utf8)))
+        var probes = 0
+        let fallback = AppSettings.uniqueFileName(for: Date(timeIntervalSince1970: 0), timeZone: TimeZone(secondsFromGMT: 0)!) { _ in
+            probes += 1
+            return true
+        }
+        XCTAssertLessThanOrEqual(probes, AppSettings.maximumUniqueSuffix + 1)
+        XCTAssertTrue(fallback.hasPrefix("ShareX_1970-01-01_00-00-00-"))
+        XCTAssertTrue(fallback.hasSuffix(".png"))
+        counted += 1
+    }
+
+    func testEditorEnforcesPenAndTextMemoryBudgets() {
+        var doc = EditorDocument()
+        doc.beginDrag()
+        let pen = doc.addShape(.pen, at: .zero)
+        for i in 1...(Annotation.maxPenPoints + 500) {
+            doc.extendShape(pen, to: CGPoint(x: Double(i), y: Double(i % 7)))
+        }
+        doc.endDrag()
+        XCTAssertEqual(doc.annotations.first?.points.count, Annotation.maxPenPoints)
+        XCTAssertEqual(doc.annotations.first?.points.last, CGPoint(x: Double(Annotation.maxPenPoints + 500), y: Double((Annotation.maxPenPoints + 500) % 7)))
+        let textID = doc.addText(at: CGPoint(x: 10, y: 10))
+        doc.setText(textID, String(repeating: "x", count: Annotation.maxTextCharacters + 2000))
+        XCTAssertEqual(doc.annotations.last?.text.count, Annotation.maxTextCharacters)
+        counted += 1
+    }
 }

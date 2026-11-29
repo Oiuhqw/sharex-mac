@@ -93,6 +93,7 @@ struct RecordingView: View {
         switch service.recordingState {
         case .starting: return "Preparing recording…"
         case .recording:
+            if service.recordingCount > 1 { return "\(service.recordingCount) agent recordings are active" }
             let seconds = max(0, Int(date.timeIntervalSince(service.recordingSnapshot?.startedAt ?? date)))
             return "\(service.recordingOrigin == .agent ? "Agent recording" : "Recording") · \(String(format: "%02d:%02d", seconds / 60, seconds % 60))"
         case .finalizing: return "Saving recording…"

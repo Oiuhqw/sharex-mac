@@ -4,6 +4,12 @@ Validation run: [43593734122](https://github.com/Oiuhqw/sharex-mac/actions/runs/
 
 The line above names the GitHub Actions run of the **Agent capture** workflow for the commit under test. That run is the evidence for this report. Its job log prints the `result.json` of each gate, with the passed, failed, and blocked steps and the session and artifact counts. If the run stores artifacts, the `agent-capture-<commit SHA>` artifact holds the media, manifests, and logs for three days. This report does not copy counts from a run, because each commit changes them.
 
+## Click-through recording in the development source
+
+Run [46272681918](https://github.com/Oiuhqw/sharex-mac/actions/runs/46272681918), 2026-11-29, passed on macOS 15.8.2. It tested commit `0eae6c9` with a generated workflow file on a temporary branch. The run adds the editor regression job to the three gates and the desktop maintenance check. It covers the display region of a window as PNG and MP4, the caption file of each recording, two recordings at one time, and the limit of four. Later commits in the same change edit files under `docs/` only.
+
+ShareX does not offer the click indicator of macOS. Runs 46269929340 and 46271386803 showed no ring for a posted mouse click. See the [design](AGENT-CAPTURE-DESIGN.md#lifecycle-and-limits).
+
 ## Corrections to earlier versions
 
 Earlier versions of this report made three claims that the evidence did not support.
@@ -21,7 +27,7 @@ The workflow runs three gates on a disposable `macos-15` runner. Each gate write
 | Gate | Script | What it checks |
 | --- | --- | --- |
 | Settings and controls | `scripts/e2e-agent-setup.py` | Enables access, installs and updates the CLI, runs the wrapper, and copies both registration commands. Stops a recording from the menu and revokes access during a recording. Deletes old captures with **Delete Old Captures…** and checks that **Cancel** deletes nothing. Checks the text that Settings shows when no capture is old. |
-| Capture API and media | `scripts/e2e-agent-capture.py` | Real display, window, and region PNG and MP4 through the CLI and MCP. Checkpoint, retry, reconnect, markers, limits, quit, crash recovery, and target loss. Underscore MCP tool names, the screenshot image block, and the storage counts. A busy start that runs again with the same request ID, an unreadable session folder, and a nested socket frame. |
+| Capture API and media | `scripts/e2e-agent-capture.py` | Real display, window, and region PNG and MP4 through the CLI and MCP. Checkpoint, retry, reconnect, markers, limits, quit, crash recovery, and target loss. Underscore MCP tool names, the screenshot image block, and the storage counts. A busy start that runs again with the same request ID, an unreadable session folder, and a nested socket frame. The display region of a window as PNG and MP4, two recordings at one time, the recording limit, and the caption file of each recording. |
 | Actual agent clients | `scripts/e2e-agent-clients.py` | Both registration commands, `claude mcp list`, Codex app-server calls through its registered entry, and Claude Code Bash calls to the CLI. The tool names that each client offers a model, and Claude Code MCP calls driven by a scripted model stand-in. |
 
 The media and client gates decode each completed PNG and MP4 with an independent verifier. They check pixels, dimensions, duration, size, and hashes against the committed manifest.

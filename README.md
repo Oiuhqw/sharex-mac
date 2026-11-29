@@ -10,22 +10,22 @@ The agent access switch in Settings stops well-behaved clients only. Any process
 
 ## Latest built package
 
-Version **0.2.1, build 9** supports **Apple Silicon Macs running macOS 14 or later**. The app contains arm64 code only. **Intel Macs are unsupported.** Download `ShareX.dmg` from the [0.2.1 GitHub release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.2.1).
+Version **0.3.0, build 10** supports **Apple Silicon Macs running macOS 14 or later**. The app contains arm64 code only. **Intel Macs are unsupported.** Download `ShareX.dmg` from the [0.3.0 GitHub release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.3.0).
 
 Each release has one installer, `ShareX.dmg`. Installation instructions are included inside it. The release notes identify the merged source and package build. The app is ad-hoc signed with Hardened Runtime and is not Apple-notarized. Read the [installation instructions](INSTALL.txt) before opening it.
 
-## Development features
-
-The source branch adds manual recording and maintenance controls. These features are not part of the downloadable 0.2.1 package.
+## Recording, maintenance, and 0.3.0 highlights
 
 Choose **Record Screen…** from the menu, select a display or window, and start a silent MP4 recording. Agent access can stay off. Settings > Maintenance can reset Screen Recording permission and quit, or review and uninstall the exact running app. Both actions preserve capture files. See [recording and maintenance](docs/RECORDING-AND-MAINTENANCE.md).
 
-The source branch also changes capture and agent behavior:
+Version 0.3.0 also includes:
 
 - A capture that meets a display change captures again by itself. It includes every display and shows no error for a change that settles in one second.
 - The magnifier counts the pixels of the display under the pointer when the displays have different scales.
 - A failed agent reply has a `retry` value that names the request ID to use next. Each agent error code names one cause. See the [agent capture guide](docs/AGENT-CAPTURE.md#retry-a-request).
 - A recording reports `longestSourceGapSeconds`, the longest time in which macOS delivered no new frame.
+- Agents can record a click-through. A window target gives the display region that it covers, markers become a caption file next to the video, and up to four agent recordings run at one time. `capabilities` gives the list `activeSessionIDs` in place of `activeSessionID`. See the [agent capture guide](docs/AGENT-CAPTURE.md#record-a-click-through).
+- Security, performance, and memory hardening across strict UTF-8/JSON validation, descriptor-relative atomic file operations, bounded pen/text budgets, Smart Eraser, live blur previews, parallel PNG/TIFF export, and recorder lifecycle cleanup.
 
 ## Capture and edit
 
@@ -135,7 +135,7 @@ Developer ID signing and notarization require the owner's Apple credentials. The
 
 ## Install the DMG
 
-Download [ShareX.dmg from the 0.2.1 release](https://github.com/Oiuhqw/sharex-mac/releases/download/v0.2.1/ShareX.dmg).
+Download [ShareX.dmg from the 0.3.0 release](https://github.com/Oiuhqw/sharex-mac/releases/download/v0.3.0/ShareX.dmg).
 
 Open the DMG and drag ShareX to Applications. Gatekeeper may block the first launch because the app is not notarized. After the first launch attempt, use **System Settings > Privacy & Security > Open Anyway**.
 

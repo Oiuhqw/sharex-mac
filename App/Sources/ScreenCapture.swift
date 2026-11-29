@@ -284,7 +284,7 @@ enum AgentCaptureDeadline {
     private static var inFlight = 0
 
     static func run<Value: Sendable>(_ operation: @escaping @MainActor @Sendable () async throws -> Value) async throws -> Value {
-        guard inFlight < 4 else { throw CaptureError.captureFailed("Native capture is busy. Restart ShareX if a previous request timed out.") }
+        guard inFlight < 8 else { throw CaptureError.captureFailed("Native capture is busy. Restart ShareX if a previous request timed out.") }
         inFlight += 1
         return try await withCheckedThrowingContinuation { continuation in
             let pending = Pending<Value>(continuation)

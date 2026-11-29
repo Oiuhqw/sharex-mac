@@ -10,7 +10,7 @@ public enum AgentCLI {
       sharex capabilities
       sharex targets list
       sharex screenshot --target TOKEN [--region X,Y,WIDTH,HEIGHT] [--session UUID]
-      sharex recording start --target TOKEN [--duration SECONDS] [--fps N] [--max-bytes N]
+      sharex recording start --target TOKEN [--region X,Y,WIDTH,HEIGHT] [--duration SECONDS] [--fps N] [--max-bytes N]
       sharex recording status --session UUID
       sharex recording stop --session UUID
       sharex session mark --session UUID --label TEXT [--outcome passed|failed|unknown]

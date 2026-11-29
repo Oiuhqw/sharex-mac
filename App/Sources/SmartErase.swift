@@ -78,9 +78,9 @@ enum SmartErase {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    private static func median(_ values: [Double]) -> Double {
-        let sorted = values.sorted()
-        return sorted[sorted.count / 2]
+    private static func median(_ values: inout [Double]) -> Double {
+        values.sort()
+        return values[values.count / 2]
     }
 
     private static func residual(_ sample: Sample, _ plane: Plane) -> Double {
@@ -89,52 +89,90 @@ enum SmartErase {
     }
 
     private static func fit(_ samples: [Sample]) -> Plane? {
-        guard samples.count >= 12 else { return nil }
-        let constant = Plane(origin: RGB(median(samples.map { $0.color.x }), median(samples.map { $0.color.y }),
-                                         median(samples.map { $0.color.z })), dx: .zero, dy: .zero)
-        var weights = [Double](repeating: 1, count: samples.count)
+        let count = samples.count
+        guard count >= 12 else { return nil }
+        var channel = [Double](repeating: 0, count: count)
+        for i in 0..<count { channel[i] = samples[i].color.x }
+        let mx = median(&channel)
+        for i in 0..<count { channel[i] = samples[i].color.y }
+        let my = median(&channel)
+        for i in 0..<count { channel[i] = samples[i].color.z }
+        let mz = median(&channel)
+        let constant = Plane(origin: RGB(mx, my, mz), dx: .zero, dy: .zero)
+        var weights = [Double](repeating: 1, count: count)
+        var residuals = [Double](repeating: 0, count: count)
         var plane = solve(samples, weights: weights) ?? constant
         for _ in 0..<4 {
-            let residuals = samples.map { residual($0, plane) }
-            let cutoff = max(3.0 / 255, median(residuals) * 4.685)
-            weights = residuals.map { value in
-                let ratio = value / cutoff
-                return ratio < 1 ? pow(1 - ratio * ratio, 2) : 0
+            for i in 0..<count {
+                let r = residual(samples[i], plane)
+                residuals[i] = r; channel[i] = r
+            }
+            let cutoff = max(3.0 / 255, median(&channel) * 4.685)
+            for i in 0..<count {
+                let ratio = residuals[i] / cutoff
+                if ratio < 1 {
+                    let t = 1 - ratio * ratio
+                    weights[i] = t * t
+                } else {
+                    weights[i] = 0
+                }
             }
             plane = solve(samples, weights: weights) ?? constant
         }
-        let residuals = samples.map { residual($0, plane) }
-        guard median(residuals) <= 6.0 / 255,
-              residuals.filter({ $0 <= 12.0 / 255 }).count * 5 >= samples.count * 3 else { return nil }
+        var inliers = 0
+        for i in 0..<count {
+            let r = residual(samples[i], plane)
+            channel[i] = r
+            if r <= 12.0 / 255 { inliers += 1 }
+        }
+        guard median(&channel) <= 6.0 / 255, inliers * 5 >= count * 3 else { return nil }
         return plane
     }
 
     private static func solve(_ samples: [Sample], weights: [Double]) -> Plane? {
-        var matrix = [Double](repeating: 0, count: 9), rhs = [RGB](repeating: .zero, count: 3)
-        for (sample, weight) in zip(samples, weights) where weight > 0 {
-            let basis = [1, sample.x, sample.y]
-            for row in 0..<3 {
-                rhs[row] += sample.color * (weight * basis[row])
-                for column in 0..<3 { matrix[row * 3 + column] += weight * basis[row] * basis[column] }
-            }
+        var m00 = 0.0, m01 = 0.0, m02 = 0.0
+        var m11 = 0.0, m12 = 0.0, m22 = 0.0
+        var r0 = RGB.zero, r1 = RGB.zero, r2 = RGB.zero
+        for i in 0..<samples.count {
+            let w = weights[i]
+            guard w > 0 else { continue }
+            let s = samples[i]
+            let wx = w * s.x, wy = w * s.y
+            m00 += w; m01 += wx; m02 += wy
+            m11 += wx * s.x; m12 += wx * s.y; m22 += wy * s.y
+            r0 += s.color * w; r1 += s.color * wx; r2 += s.color * wy
         }
-        for column in 0..<3 {
-            let pivot = (column..<3).max { abs(matrix[$0 * 3 + column]) < abs(matrix[$1 * 3 + column]) }!
-            guard abs(matrix[pivot * 3 + column]) > 1e-8 else { return nil }
-            if pivot != column {
-                for k in 0..<3 { matrix.swapAt(pivot * 3 + k, column * 3 + k) }
-                rhs.swapAt(pivot, column)
-            }
-            let divisor = matrix[column * 3 + column]
-            for k in column..<3 { matrix[column * 3 + k] /= divisor }
-            rhs[column] /= divisor
-            for row in 0..<3 where row != column {
-                let factor = matrix[row * 3 + column]
-                for k in column..<3 { matrix[row * 3 + k] -= factor * matrix[column * 3 + k] }
-                rhs[row] -= rhs[column] * factor
-            }
-        }
-        guard rhs.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return nil }
-        return Plane(origin: rhs[0], dx: rhs[1], dy: rhs[2])
+        var row0 = (m00, m01, m02, r0)
+        var row1 = (m01, m11, m12, r1)
+        var row2 = (m02, m12, m22, r2)
+        // Column 0 pivot
+        if abs(row1.0) > abs(row0.0) { swap(&row0, &row1) }
+        if abs(row2.0) > abs(row0.0) { swap(&row0, &row2) }
+        guard abs(row0.0) > 1e-8 else { return nil }
+        let d0 = row0.0
+        row0 = (1, row0.1 / d0, row0.2 / d0, row0.3 / d0)
+        let f10 = row1.0
+        row1 = (0, row1.1 - f10 * row0.1, row1.2 - f10 * row0.2, row1.3 - row0.3 * f10)
+        let f20 = row2.0
+        row2 = (0, row2.1 - f20 * row0.1, row2.2 - f20 * row0.2, row2.3 - row0.3 * f20)
+        // Column 1 pivot
+        if abs(row2.1) > abs(row1.1) { swap(&row1, &row2) }
+        guard abs(row1.1) > 1e-8 else { return nil }
+        let d1 = row1.1
+        row1 = (0, 1, row1.2 / d1, row1.3 / d1)
+        let f01 = row0.1
+        row0 = (1, 0, row0.2 - f01 * row1.2, row0.3 - row1.3 * f01)
+        let f21 = row2.1
+        row2 = (0, 0, row2.2 - f21 * row1.2, row2.3 - row1.3 * f21)
+        // Column 2 pivot
+        guard abs(row2.2) > 1e-8 else { return nil }
+        let d2 = row2.2
+        let x2 = row2.3 / d2
+        let x1 = row1.3 - x2 * row1.2
+        let x0 = row0.3 - x2 * row0.2
+        guard x0.x.isFinite && x0.y.isFinite && x0.z.isFinite
+            && x1.x.isFinite && x1.y.isFinite && x1.z.isFinite
+            && x2.x.isFinite && x2.y.isFinite && x2.z.isFinite else { return nil }
+        return Plane(origin: x0, dx: x1, dy: x2)
     }
 }

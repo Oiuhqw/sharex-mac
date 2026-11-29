@@ -14,6 +14,13 @@ import CoreGraphics
 /// `PixelRect`, a separate integer type, so passing points where pixels are expected does not compile.
 public enum Geometry {
     private static let pixelRoundingTolerance: CGFloat = 1e-6
+    private static let maxSafeCoordinate = CGFloat(Int.max / 4)
+
+    private static func clampedInt(_ value: CGFloat) -> Int {
+        guard value.isFinite else { return 0 }
+        return Int(min(max(-maxSafeCoordinate, value), maxSafeCoordinate))
+    }
+
     /// The normalized rect spanned by two drag points.
     public static func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
@@ -26,10 +33,14 @@ public enum Geometry {
 
     /// Scales a point rect to pixels and snaps outward to whole pixels so a selection never loses an edge.
     public static func pixelRect(_ r: CGRect, scale: CGFloat) -> PixelRect {
+        guard scale.isFinite, scale > 0, !r.isNull,
+              r.minX.isFinite, r.minY.isFinite, r.maxX.isFinite, r.maxY.isFinite else {
+            return PixelRect(x: 0, y: 0, w: 0, h: 0)
+        }
         // A tiny epsilon keeps rects that came from whole pixels (p / scale * scale) from growing by one.
         let e = pixelRoundingTolerance
-        let x0 = Int((r.minX * scale + e).rounded(.down)), y0 = Int((r.minY * scale + e).rounded(.down))
-        let x1 = Int((r.maxX * scale - e).rounded(.up)), y1 = Int((r.maxY * scale - e).rounded(.up))
+        let x0 = clampedInt((r.minX * scale + e).rounded(.down)), y0 = clampedInt((r.minY * scale + e).rounded(.down))
+        let x1 = clampedInt((r.maxX * scale - e).rounded(.up)), y1 = clampedInt((r.maxY * scale - e).rounded(.up))
         return PixelRect(x: x0, y: y0, w: x1 - x0, h: y1 - y0)
     }
 
@@ -37,7 +48,9 @@ public enum Geometry {
         guard scale.isFinite, scale > 0, width > 0, height > 0, width < Int.max / 4, height < Int.max / 4,
               r.origin.x.isFinite, r.origin.y.isFinite, r.width.isFinite, r.height.isFinite,
               r.maxX.isFinite, r.maxY.isFinite else { return nil }
-        let clipped = r.intersection(CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale))
+        let boundW = CGFloat(width) / scale, boundH = CGFloat(height) / scale
+        guard boundW.isFinite, boundH.isFinite, boundW > 0, boundH > 0 else { return nil }
+        let clipped = r.intersection(CGRect(x: 0, y: 0, width: boundW, height: boundH))
         guard !clipped.isNull, !clipped.isEmpty else { return nil }
         return pixelRect(clipped, scale: scale).clamped(width: width, height: height)
     }
@@ -46,10 +59,10 @@ public enum Geometry {
         guard let outer = capturePixels(r, scale: scale, width: width, height: height) else { return nil }
         let clipped = r.intersection(CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: CGFloat(height) / scale))
         let e = pixelRoundingTolerance
-        let x = max(outer.x, Int(ceil(clipped.minX * scale - e)))
-        let y = max(outer.y, Int(ceil(clipped.minY * scale - e)))
-        let right = min(outer.maxX, Int(floor(clipped.maxX * scale + e)))
-        let bottom = min(outer.maxY, Int(floor(clipped.maxY * scale + e)))
+        let x = max(outer.x, clampedInt(ceil(clipped.minX * scale - e)))
+        let y = max(outer.y, clampedInt(ceil(clipped.minY * scale - e)))
+        let right = min(outer.maxX, clampedInt(floor(clipped.maxX * scale + e)))
+        let bottom = min(outer.maxY, clampedInt(floor(clipped.maxY * scale + e)))
         return right > x && bottom > y ? PixelRect(x: x, y: y, w: right - x, h: bottom - y) : nil
     }
 
@@ -79,19 +92,26 @@ public enum Geometry {
 
     /// Bounding box of a point list.
     public static func bounds(of pts: [CGPoint]) -> CGRect {
-        guard let f = pts.first else { return .null }
-        var r = CGRect(origin: f, size: .zero)
-        for p in pts.dropFirst() { r = r.union(CGRect(origin: p, size: .zero)) }
-        return r
+        guard let first = pts.first else { return .null }
+        var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+        for p in pts.dropFirst() {
+            if p.x < minX { minX = p.x } else if p.x > maxX { maxX = p.x }
+            if p.y < minY { minY = p.y } else if p.y > maxY { maxY = p.y }
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// Distance from `p` to segment `a`-`b`.
     public static func distance(_ p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
+        distanceSquared(p, toSegment: a, b).squareRoot()
+    }
+
+    static func distanceSquared(_ p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
         let dx = b.x - a.x, dy = b.y - a.y
         let len2 = dx * dx + dy * dy
         let t = len2 == 0 ? 0 : max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
         let cx = a.x + t * dx - p.x, cy = a.y + t * dy - p.y
-        return (cx * cx + cy * cy).squareRoot()
+        return cx * cx + cy * cy
     }
 
     static func signedDistance(_ p: CGPoint, toEllipse r: CGRect) -> CGFloat {
@@ -190,27 +210,41 @@ public struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible 
     public var x, y, w, h: Int
     public init(x: Int, y: Int, w: Int, h: Int) { (self.x, self.y, self.w, self.h) = (x, y, w, h) }
 
-    public var maxX: Int { x + w }
-    public var maxY: Int { y + h }
+    private static func satAdd(_ a: Int, _ b: Int) -> Int {
+        let (v, o) = a.addingReportingOverflow(b)
+        return o ? (b >= 0 ? Int.max : Int.min) : v
+    }
+
+    private static func satSub(_ a: Int, _ b: Int) -> Int {
+        let (v, o) = a.subtractingReportingOverflow(b)
+        return o ? (b <= 0 ? Int.max : Int.min) : v
+    }
+
+    public var maxX: Int { Self.satAdd(x, w) }
+    public var maxY: Int { Self.satAdd(y, h) }
     public var isEmpty: Bool { w <= 0 || h <= 0 }
     public var description: String { "\(x),\(y) \(w)x\(h)" }
 
     public func intersection(_ other: PixelRect) -> PixelRect? {
         let left = max(x, other.x), top = max(y, other.y), right = min(maxX, other.maxX), bottom = min(maxY, other.maxY)
-        return right > left && bottom > top ? PixelRect(x: left, y: top, w: right - left, h: bottom - top) : nil
+        guard right > left, bottom > top else { return nil }
+        return PixelRect(x: left, y: top, w: Self.satSub(right, left), h: Self.satSub(bottom, top))
     }
 
     public func adjusted(dx: Int, dy: Int, resizing: Bool, width: Int, height: Int) -> PixelRect {
         if resizing {
-            return PixelRect(x: x, y: y, w: min(max(1, w + dx), width - x), h: min(max(1, h + dy), height - y))
+            let maxW = max(1, Self.satSub(width, x)), maxH = max(1, Self.satSub(height, y))
+            return PixelRect(x: x, y: y, w: min(max(1, Self.satAdd(w, dx)), maxW), h: min(max(1, Self.satAdd(h, dy)), maxH))
         }
-        return PixelRect(x: min(max(0, x + dx), width - w), y: min(max(0, y + dy), height - h), w: w, h: h)
+        let maxXPos = max(0, Self.satSub(width, w)), maxYPos = max(0, Self.satSub(height, h))
+        return PixelRect(x: min(max(0, Self.satAdd(x, dx)), maxXPos), y: min(max(0, Self.satAdd(y, dy)), maxYPos), w: w, h: h)
     }
 
     /// Intersection with an image of `width`×`height`. Nil when nothing remains.
     public func clamped(width: Int, height: Int) -> PixelRect? {
         let x0 = max(0, x), y0 = max(0, y), x1 = min(width, maxX), y1 = min(height, maxY)
-        return x1 > x0 && y1 > y0 ? PixelRect(x: x0, y: y0, w: x1 - x0, h: y1 - y0) : nil
+        guard x1 > x0, y1 > y0 else { return nil }
+        return PixelRect(x: x0, y: y0, w: Self.satSub(x1, x0), h: Self.satSub(y1, y0))
     }
 
     /// Back to display top-left points.
@@ -222,7 +256,7 @@ public struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible 
     public var cgRect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
 
     /// The same rect in a y-up image of `height` pixels (CoreImage).
-    public func flippedY(height: Int) -> PixelRect { PixelRect(x: x, y: height - maxY, w: w, h: h) }
+    public func flippedY(height: Int) -> PixelRect { PixelRect(x: x, y: Self.satSub(height, maxY), w: w, h: h) }
 }
 
 /// The numbers behind blur and pixelate. The pixels themselves are made by CoreImage in the app;

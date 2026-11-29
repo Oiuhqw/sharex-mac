@@ -10,23 +10,23 @@ public final class MCPServer {
     private enum Phase { case new, initialized, ready }
     private var phase = Phase.new
     private let request: Requester
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     public init(request: @escaping Requester) { self.request = request }
 
-    public static var tools: [JSONValue] {
-        OperationCatalog.definitions.map { definition in
-            var schema = definition.inputSchema
-            if case .object(var object) = schema, case .object(var properties) = object["properties"] {
-                properties["requestID"] = .object(["type": .string("string"), "format": .string("uuid"),
-                    "description": .string("Optional retry UUID. Save it before capture starts. After a failure, the reply field retry says to reuse it (same_request_id) or to send a new one (new_request_id).")])
-                object["properties"] = .object(properties)
-                schema = .object(object)
-            }
-            return .object(["name": .string(definition.operation.toolName), "description": .string(definition.description),
-                "inputSchema": schema, "annotations": .object(["readOnlyHint": .bool(!definition.operation.mutates),
-                    "destructiveHint": .bool(false), "idempotentHint": .bool(!definition.operation.mutates), "openWorldHint": .bool(false)])])
+    public static let tools: [JSONValue] = OperationCatalog.definitions.map { definition in
+        var schema = definition.inputSchema
+        if case .object(var object) = schema, case .object(var properties) = object["properties"] {
+            properties["requestID"] = .object(["type": .string("string"), "format": .string("uuid"),
+                "description": .string("Optional retry UUID. Save it before capture starts. After a failure, the reply field retry says to reuse it (same_request_id) or to send a new one (new_request_id).")])
+            object["properties"] = .object(properties)
+            schema = .object(object)
         }
+        return .object(["name": .string(definition.operation.toolName), "description": .string(definition.description),
+            "inputSchema": schema, "annotations": .object(["readOnlyHint": .bool(!definition.operation.mutates),
+                "destructiveHint": .bool(false), "idempotentHint": .bool(!definition.operation.mutates), "openWorldHint": .bool(false)])])
     }
 
     public func handle(_ data: Data) -> JSONValue? {
@@ -34,7 +34,7 @@ public final class MCPServer {
             return rpcError(.null, -32600, "Send UTF-8 JSON with at most \(JSONDepth.limit) nested levels.")
         }
         let value: JSONValue
-        do { value = try JSONDecoder().decode(JSONValue.self, from: data) }
+        do { value = try decoder.decode(JSONValue.self, from: data) }
         catch { return rpcError(.null, -32700, "Invalid JSON.") }
         guard case .object(let object) = value, object["jsonrpc"] == .string("2.0"), case .string(let method) = object["method"] else {
             return rpcError(.null, -32600, "Expected a JSON-RPC 2.0 request.")
@@ -62,7 +62,7 @@ public final class MCPServer {
             return result(requestID, .object(["protocolVersion": .string(Self.versions.contains(version) ? version : Self.versions[0]),
                 "capabilities": .object(["tools": .object(["listChanged": .bool(false)])]),
                 "serverInfo": .object(["name": .string("sharex"), "version": .string("1.0.0")]),
-                "instructions": .string("Discover targets before capture. Keep session IDs and requestID values. Recording continues after this connection closes. Call recording_stop to finalize evidence. PNG and MP4 paths are local files. A failed call has a retry field. same_request_id means correct the cause and repeat the call with the same requestID. new_request_id means that requestID is finished.")]))
+                "instructions": .string("Discover targets before capture. Keep session IDs and requestID values. Recording continues after this connection closes. Call recording_stop to finalize evidence. PNG and MP4 paths are local files. A failed call has a retry field. same_request_id means correct the cause and repeat the call with the same requestID. new_request_id means that requestID is finished. To record a click-through, use the display and displayRegion of the window from targets_list as target and region, call session_mark before each step, and stop the recording in cleanup. A browser or device driver does not move the real mouse pointer, so highlight each element in the page before the click. ShareX draws no mark at a click. For work with the real mouse, set includeCursor to show the pointer.")]))
         case "ping": return result(requestID, .object([:]))
         case "tools/list":
             guard phase == .ready else { return rpcError(requestID, -32000, "Complete initialization first.") }
@@ -89,8 +89,9 @@ public final class MCPServer {
             catch let error as AgentFailure { response = .failure(retryID, error, stored: false) }
             catch { response = .failure(retryID, AgentFailure(.internalError, error.localizedDescription), stored: false) }
             do {
-                let structured = try JSONValue.encode(response)
-                let text = String(decoding: try JSONEncoder().encode(structured), as: UTF8.self)
+                let encodedResponse = try encoder.encode(response)
+                let structured = try decoder.decode(JSONValue.self, from: encodedResponse)
+                let text = String(decoding: encodedResponse, as: UTF8.self)
                 var content: [JSONValue] = [.object(["type": .string("text"), "text": .string(text)])]
                 if operation == .screenshot, let image = ScreenshotPreview.imageBlock(for: response) { content.append(image) }
                 return result(requestID, .object(["content": .array(content), "structuredContent": structured, "isError": .bool(!response.ok)]))
@@ -100,9 +101,15 @@ public final class MCPServer {
     }
 
     public func run(input: FileHandle = .standardInput, output: FileHandle = .standardOutput) throws {
+        let maxBytes = CaptureLimits().maxRequestBytes
         var line = Data()
         var oversized = false
         var buffer = [UInt8](repeating: 0, count: 4096)
+        func writeLine(_ value: JSONValue) throws {
+            var encoded = try encoder.encode(value)
+            encoded.append(10)
+            try output.write(contentsOf: encoded)
+        }
         while true {
             let count = buffer.withUnsafeMutableBytes { read(input.fileDescriptor, $0.baseAddress, $0.count) }
             if count == 0 { break }
@@ -113,19 +120,19 @@ public final class MCPServer {
             for byte in buffer.prefix(count) {
                 if byte == 10 {
                     try Self.drainingTemporaryObjects {
-                        let response = oversized ? rpcError(.null, -32600, "Message exceeds \(CaptureLimits().maxRequestBytes) bytes.") : handle(line)
-                        if let response { try output.write(contentsOf: JSONEncoder().encode(response) + Data([10])) }
+                        let response = oversized ? rpcError(.null, -32600, "Message exceeds \(maxBytes) bytes.") : handle(line)
+                        if let response { try writeLine(response) }
                     }
                     line.removeAll(keepingCapacity: true)
                     oversized = false
                 } else if !oversized {
-                    if line.count == CaptureLimits().maxRequestBytes { oversized = true; line.removeAll(keepingCapacity: true) }
+                    if line.count == maxBytes { oversized = true; line.removeAll(keepingCapacity: true) }
                     else { line.append(byte) }
                 }
             }
         }
         if oversized || !line.isEmpty {
-            try output.write(contentsOf: JSONEncoder().encode(rpcError(.null, -32700, "Input ended before the newline delimiter.")) + Data([10]))
+            try writeLine(rpcError(.null, -32700, "Input ended before the newline delimiter."))
         }
     }
 

@@ -31,6 +31,7 @@ final class Renderer {
     }
     private var protections: [Protection] = []
     private var effectKeys: [Int: EffectKey] = [:]
+    private var syncedAnnotations: [Annotation]?
     /// Smooth the frame when the view shows it at a scale other than its own (a scaled-down canvas).
     var smoothFrame = false
     /// The effect mark currently being dragged; its patches are not cached.
@@ -62,7 +63,7 @@ final class Renderer {
         guard let next = source.scale(for: crop), next != scale else { return false }
         scale = next
         effectCache.removeAll(); cacheBytes = 0; liveCache = nil
-        failedRedactions.removeAll(); effectKeys.removeAll(); protections.removeAll()
+        failedRedactions.removeAll(); effectKeys.removeAll(); protections.removeAll(); syncedAnnotations = nil
         redactionFailuresChanged?([])
         return true
     }
@@ -80,12 +81,18 @@ final class Renderer {
 
     func draw(_ annotations: [Annotation], in ctx: CGContext, hide hiddenID: Int? = nil, skip: Int? = nil, clip: CGRect? = nil) {
         synchronize(annotations)
+        let guarded = skip.flatMap { liveGuardedTargets(for: $0) }
         var step = 0
         for a in annotations {
             // Hidden and clipped marks still participate in the document's step numbering.
             if a.kind == .step { step += 1 }
             guard a.id != hiddenID && a.id != skip else { continue }
             if let clip, a.kind != .spotlight, a.kind != .text, a.kind != .step, !AnnotationsView.reach(a).intersects(clip) { continue }
+            if let guarded, guarded.contains(a.id), let rect = redactionBounds(a) {
+                // LiveMarkView covers this redaction with an opaque guard during the drag; avoid full-resolution CoreImage work beneath it.
+                coverRedaction(rect, in: ctx)
+                continue
+            }
             draw(a, number: step, ctx: ctx)
         }
         coverRedactionFailures(in: ctx, hide: hiddenID, skip: skip)
@@ -197,11 +204,22 @@ final class Renderer {
 
     @discardableResult
     private func synchronize(_ annotations: [Annotation]) -> CGRect? {
-        let all = annotations.compactMap { a in protectionBounds(a).map { Protection(id: a.id, bounds: $0) } }
-        var prior: [Protection] = []
-        var next: [Int: EffectKey] = [:]
+        if syncedAnnotations == annotations { return nil }
+        var all: [Protection] = []
+        all.reserveCapacity(annotations.count)
+        var boundsByIndex: [PixelRect?] = []
+        boundsByIndex.reserveCapacity(annotations.count)
         for a in annotations {
-            guard let area = protectionBounds(a) else { continue }
+            let area = protectionBounds(a)
+            boundsByIndex.append(area)
+            if let area { all.append(Protection(id: a.id, bounds: area)) }
+        }
+        var prior: [Protection] = []
+        prior.reserveCapacity(all.count)
+        var next: [Int: EffectKey] = [:]
+        next.reserveCapacity(all.count)
+        for (index, a) in annotations.enumerated() {
+            guard let area = boundsByIndex[index] else { continue }
             if a.kind.isRedaction {
                 let sample = sampleArea(for: a, output: area)
                 let output = intersections(prior, with: area, excluding: a.id)
@@ -212,14 +230,22 @@ final class Renderer {
             prior.append(Protection(id: a.id, bounds: area))
         }
         var dirty = CGRect.null
-        for id in Set(effectKeys.keys).union(next.keys) where effectKeys[id] != next[id] {
-            if let old = effectKeys[id] { dirty = dirty.union(old.rect.points(scale: scale)) }
-            if let new = next[id] { dirty = dirty.union(new.rect.points(scale: scale)) }
+        for (id, new) in next {
+            let old = effectKeys[id]
+            guard old != new else { continue }
+            if let old { dirty = dirty.union(old.rect.points(scale: scale)) }
+            dirty = dirty.union(new.rect.points(scale: scale))
             removeCached(id)
-            if failedRedactions[id] != nil { setRedactionFailure(id, rect: next[id]?.rect.points(scale: scale)) }
+            if failedRedactions[id] != nil { setRedactionFailure(id, rect: new.rect.points(scale: scale)) }
+        }
+        for (id, old) in effectKeys where next[id] == nil {
+            dirty = dirty.union(old.rect.points(scale: scale))
+            removeCached(id)
+            if failedRedactions[id] != nil { setRedactionFailure(id, rect: nil) }
         }
         effectKeys = next
         protections = all
+        syncedAnnotations = annotations
         return dirty.isNull ? nil : dirty
     }
 
@@ -237,6 +263,29 @@ final class Renderer {
 
     func sourceIsProtected(_ pixels: CGRect) -> Bool {
         protections.contains { $0.bounds.cgRect.intersects(pixels) }
+    }
+
+    private func liveGuardedTargets(for liveID: Int) -> Set<Int>? {
+        guard protections.count > 1, let index = protections.firstIndex(where: { $0.id == liveID }) else { return nil }
+        let own = protections[index].bounds
+        var targets: Set<Int> = []
+        for (i, p) in protections.enumerated() where p.id != liveID {
+            guard let effect = effectKeys[p.id] else { continue }
+            let haloDepends = effect.kind == .smartErase && effect.sample.intersection(own) != nil
+            if haloDepends || (i > index && p.bounds.intersection(own) != nil) {
+                targets.insert(p.id)
+            }
+        }
+        return targets.isEmpty ? nil : targets
+    }
+
+    func liveGuardedRect(for liveID: Int) -> CGRect? {
+        guard let targets = liveGuardedTargets(for: liveID) else { return nil }
+        var rect = CGRect.null
+        for p in protections where targets.contains(p.id) {
+            rect = rect.union(p.bounds.points(scale: scale))
+        }
+        return rect.isNull ? nil : rect
     }
 
     func liveGuard(for a: Annotation) -> CGRect? {
@@ -286,7 +335,7 @@ final class Renderer {
     func releaseTransientResources() {
         endLiveEffect()
         effectCache.removeAll(); cacheBytes = 0
-        failedRedactions.removeAll(); effectKeys.removeAll(); protections.removeAll()
+        failedRedactions.removeAll(); effectKeys.removeAll(); protections.removeAll(); syncedAnnotations = nil
         redactionFailuresChanged = nil; redactionFailuresNeedDisplay = nil
     }
 
@@ -406,7 +455,8 @@ final class Renderer {
         return patch
     }
 
-    /// Downsample by f (sigma/f stays >= 4 px), blur at sigma/f, render the small patch. ~f² fewer pixels.
+    /// Downsample directly into a 1/f context (sigma/f stays >= 4 px), blur at sigma/f, render the small patch.
+    /// Avoids allocating a full-resolution intermediate bitmap (~f² less temporary memory and fill work).
     private func blurPreview(_ a: Annotation, _ px: PixelRect) -> (image: CGImage, rect: CGRect)? {
         let sigma = EffectMath.blurSigma(strength: a.style.strength, scale: scale)
         let f = min(4, floor(sigma / 4))
@@ -414,16 +464,25 @@ final class Renderer {
         #if SHAREX_E2E
         if e2eRejectEffectImage || e2eRejectedEffectIDs.contains(a.id) { return nil }
         #endif
-        let ciRect = px.flippedY(height: pixelHeight).cgRect
         let k = 1 / f
-        guard let sampled = effectSource(key(for: a, area: px)) else { return nil }
-        let small = sampled
-            .transformed(by: CGAffineTransform(scaleX: k, y: k))
-            .applyingGaussianBlur(sigma: sigma / f)
-        let sr = CGRect(x: ciRect.minX * k, y: ciRect.minY * k, width: ciRect.width * k, height: ciRect.height * k).integral
-        guard let dimensions = Imaging.pixelDimensions(size: sr.size, scale: 1),
-              Imaging.allocationBytes(width: dimensions.width, height: dimensions.height, maximumPixels: Self.liveBytesLimit / 4) != nil,
-              let cg = ciContext.createCGImage(small.cropped(to: sr), from: sr, format: .RGBA8,
+        let smallW = max(1, Int((CGFloat(px.w) * k).rounded(.up)))
+        let smallH = max(1, Int((CGFloat(px.h) * k).rounded(.up)))
+        guard Imaging.allocationBytes(width: px.w, height: px.h, maximumPixels: Self.effectPixels) != nil,
+              Imaging.allocationBytes(width: smallW, height: smallH, maximumPixels: Self.liveBytesLimit / 4) != nil,
+              let ctx = Imaging.context(width: smallW, height: smallH, flipped: true) else { return nil }
+        ctx.setShouldAntialias(false)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: smallW, height: smallH))
+        ctx.saveGState()
+        ctx.scaleBy(x: CGFloat(smallW) / CGFloat(px.w), y: CGFloat(smallH) / CGFloat(px.h))
+        ctx.translateBy(x: -CGFloat(px.x), y: -CGFloat(px.y))
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.interpolationQuality = .low
+        source.draw(in: ctx, area: px.points(scale: scale))
+        ctx.restoreGState()
+        guard let sampled = ctx.makeImage() else { return nil }
+        let sr = CGRect(x: 0, y: 0, width: smallW, height: smallH)
+        let small = CIImage(cgImage: sampled).clampedToExtent().applyingGaussianBlur(sigma: sigma / f)
+        guard let cg = ciContext.createCGImage(small.cropped(to: sr), from: sr, format: .RGBA8,
                                                colorSpace: source.colorSpace),
               let bytes = Imaging.retainedBytes(of: cg), bytes <= Self.liveBytesLimit else { return nil }
         return (cg, px.points(scale: scale))

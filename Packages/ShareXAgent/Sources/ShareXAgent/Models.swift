@@ -20,10 +20,17 @@ public struct CaptureTarget: Codable, Equatable, Sendable {
     public let widthPoints: Double
     public let heightPoints: Double
     public let pixelScale: Double
+    /// A window only: the token of the display that held the largest part of the window when it was listed.
+    public let display: String?
+    /// A window only: the part of that display that the window covered when it was listed, as a `region` value.
+    /// A capture of this region shows what a person sees there, with menus, pop-ups, and dialogs.
+    public let displayRegion: CaptureRegion?
     public init(token: String, kind: TargetKind, name: String, application: String? = nil,
-                widthPoints: Double, heightPoints: Double, pixelScale: Double) {
+                widthPoints: Double, heightPoints: Double, pixelScale: Double,
+                display: String? = nil, displayRegion: CaptureRegion? = nil) {
         self.token = token; self.kind = kind; self.name = name; self.application = application
         self.widthPoints = widthPoints; self.heightPoints = heightPoints; self.pixelScale = pixelScale
+        self.display = display; self.displayRegion = displayRegion
     }
 }
 
@@ -75,6 +82,8 @@ public struct CaptureArtifact: Codable, Equatable, Sendable {
     public var byteCount: Int64?
     public var sha256: String?
     public var durationSeconds: Double?
+    /// A recording only: the SubRip file that shows the session markers as captions. It is next to the video.
+    public var captionsPath: String?
     public var failure: AgentFailure?
     public var source: CaptureTarget?
     public var selection: CaptureSelection?
@@ -198,10 +207,13 @@ public struct CaptureLimits: Codable, Equatable, Sendable {
     public let maxMarkers: Int
     public let maxArtifactsPerSession: Int
     public let maxRequestBytes: Int
+    /// The number of agent recordings that can run at one time. A manual recording runs alone.
+    public let maxConcurrentRecordings: Int
     public init() {
         maxDurationSeconds = 7200; defaultDurationSeconds = 1800; maxRecordingBytes = 2_147_483_648
         diskReserveBytes = 268_435_456; maxWidthPixels = 3840; maxHeightPixels = 2160
         maxMarkers = 1000; maxArtifactsPerSession = 1000; maxRequestBytes = 65_536
+        maxConcurrentRecordings = 4
     }
 }
 
@@ -221,14 +233,15 @@ public struct AgentCapabilities: Codable, Sendable {
     public let operations: [AgentOperation]
     public let limits: CaptureLimits
     public let sessionRoot: String
-    public let activeSessionID: UUID?
+    /// The recordings that run now, oldest first. A client that connects again finds its recordings here.
+    public let activeSessionIDs: [UUID]
     public let coordinateSpace: String
     public let targetChangePolicy: String
     public let storage: AgentStorageStatus
-    public init(access: AgentAccessState, sessionRoot: String, activeSessionID: UUID? = nil,
+    public init(access: AgentAccessState, sessionRoot: String, activeSessionIDs: [UUID] = [],
                 storage: AgentStorageStatus = AgentStorageStatus()) {
         protocolVersion = 1; self.access = access; self.sessionRoot = sessionRoot
-        self.activeSessionID = activeSessionID; self.storage = storage
+        self.activeSessionIDs = activeSessionIDs; self.storage = storage
         operations = AgentOperation.allCases; limits = CaptureLimits()
         coordinateSpace = "top-left display-local logical points"
         targetChangePolicy = "Stop on target loss, resize, scale change, or display geometry change. Never switch targets. Window movement is allowed."

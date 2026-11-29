@@ -1,10 +1,10 @@
 # Capture and edit a screenshot
 
-ShareX requires macOS 14 or later on Apple Silicon. Intel Macs are unsupported. Download the [0.2.1 release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.2.1), then follow the [installation instructions](../INSTALL.txt). The package is ad-hoc signed with Hardened Runtime and is not notarized.
+ShareX requires macOS 14 or later on Apple Silicon. Intel Macs are unsupported. Download the [0.3.0 release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.3.0), then follow the [installation instructions](../INSTALL.txt). The package is ad-hoc signed with Hardened Runtime and is not notarized.
 
 ShareX runs in the menu bar. Open the camera icon to start a capture or open **Settings…**.
 
-Version 0.2.1 includes agent screenshots and silent video recording. See the [agent capture guide](AGENT-CAPTURE.md) for setup and use with Claude Code, Codex, or scripts.
+Version 0.3.0 includes manual screen recording, safe uninstall and permission reset ([recording and maintenance](RECORDING-AND-MAINTENANCE.md)), and local agent screenshots and click-through video recording ([agent capture guide](AGENT-CAPTURE.md)).
 
 ## Make your first capture
 
