@@ -32,9 +32,6 @@ enum Export {
     }
 
     /// Adds the border and drop shadow from the capture options (ShareX "image effects" subset).
-    static func decorate(_ image: CGImage, options: CaptureOptions, scale: CGFloat) -> CGImage? {
-        decorateOffMain(image, options: options, scale: scale)
-    }
     /// Pure CoreGraphics on a private context: safe off the main thread.
     nonisolated static func decorateOffMain(_ image: CGImage, options: CaptureOptions, scale: CGFloat) -> CGImage? {
         guard Imaging.accepts(image), scale.isFinite, scale > 0, scale <= CGFloat(Imaging.maximumPixels) else { return nil }
@@ -80,12 +77,6 @@ enum Export {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
-    /// Encodes on a background thread so the main thread (and the closing overlay) never waits on PNG compression.
-    static func encodeOffMain(_ image: CGImage, scale: CGFloat) async -> Encoded? {
-        let box = ImageBox(image: image)
-        return await Task.detached(priority: .userInitiated) { encode(box.image, scale: scale) }.value
-    }
-
     static func encodePNGOffMain(_ image: CGImage, scale: CGFloat) async -> Data? {
         let box = ImageBox(image: image)
         return await Task.detached(priority: .userInitiated) { encodeImage(box.image, scale: scale, type: .png) }.value
@@ -104,12 +95,6 @@ enum Export {
         return pb.writeObjects([item])
     }
 
-    @discardableResult
-    static func copyToClipboard(_ image: CGImage, scale: CGFloat) -> Bool {
-        guard let e = encode(image, scale: scale) else { return false }
-        return write(e)
-    }
-
     /// Saves already-encoded PNG bytes (the same bytes as the clipboard) off the main thread.
     static func savePNGData(_ png: Data, folder: String) async -> URL? {
         #if SHAREX_E2E
@@ -126,10 +111,20 @@ enum Export {
         }.value
     }
 
-    /// Writes the PNG with its real DPI (72 × scale) so a Retina capture opens at on-screen size.
+    #if SHAREX_E2E
+    // Synchronous forms of the output steps, for the E2E drivers. The app delivers through ExportDelivery.
+    static func decorate(_ image: CGImage, options: CaptureOptions, scale: CGFloat) -> CGImage? {
+        decorateOffMain(image, options: options, scale: scale)
+    }
+    @discardableResult
+    static func copyToClipboard(_ image: CGImage, scale: CGFloat) -> Bool {
+        guard let e = encode(image, scale: scale) else { return false }
+        return write(e)
+    }
     static func savePNG(_ image: CGImage, scale: CGFloat, folder: String) -> URL? {
         encode(image, scale: scale).flatMap { writePNG($0.png, folder: folder) }
     }
+    #endif
 
     /// The save folder as a real directory: tilde expanded, symlinks resolved, created if missing (only then),
     /// and rejected if the resolved path is not a directory. Nil means "don't save".

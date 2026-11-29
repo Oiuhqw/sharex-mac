@@ -1,5 +1,6 @@
 import AppKit
 @preconcurrency import ScreenCaptureKit
+import ShareXCore
 
 /// One display frozen at full pixel resolution.
 struct FrozenScreen {
@@ -71,6 +72,11 @@ enum ScreenCapture {
 
     static func displayID(of screen: NSScreen) -> CGDirectDisplayID {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    /// The identity and geometry of every display, as AppKit reports them now.
+    static func currentDisplays() -> [DesktopLayout.Display] {
+        NSScreen.screens.map { .init(id: displayID(of: $0), frame: $0.frame, scale: $0.backingScaleFactor) }
     }
 
     /// Only the TCC refusal means "no permission"; anything else is a real failure worth reporting as such.

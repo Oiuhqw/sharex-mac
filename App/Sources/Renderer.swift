@@ -203,14 +203,11 @@ final class Renderer {
         for a in annotations {
             guard let area = protectionBounds(a) else { continue }
             if a.kind.isRedaction {
-                let sample = a.kind == .smartErase
-                    ? SmartErase.samplingArea(area, scale: scale, width: pixelWidth, height: pixelHeight) : area
+                let sample = sampleArea(for: a, output: area)
                 let output = intersections(prior, with: area, excluding: a.id)
                 let source = a.kind == .smartErase ? intersections(all, with: sample, excluding: a.id) : output
-                next[a.id] = EffectKey(kind: a.kind, rect: area, sample: sample,
-                                      strength: a.kind == .smartErase ? 0 : a.style.strength,
-                                      sourceExclusions: source.rects, outputExclusions: output.rects,
-                                      exceeded: source.exceeded || output.exceeded)
+                next[a.id] = effectKey(a, area: area, sample: sample, source: source.rects, output: output.rects,
+                                       exceeded: source.exceeded || output.exceeded)
             }
             prior.append(Protection(id: a.id, bounds: area))
         }
@@ -312,13 +309,23 @@ final class Renderer {
         for (id, rect) in failedRedactions where id != hide && id != skip { coverRedaction(rect, in: ctx) }
     }
 
+    /// The key for the mark's current geometry, with the exclusions that the last `synchronize` prepared for it.
     private func key(for a: Annotation, area: PixelRect) -> EffectKey {
         let prepared = effectKeys[a.id]
-        let sample = a.kind == .smartErase
-            ? SmartErase.samplingArea(area, scale: scale, width: pixelWidth, height: pixelHeight) : area
-        return EffectKey(kind: a.kind, rect: area, sample: sample, strength: a.kind == .smartErase ? 0 : a.style.strength,
-                         sourceExclusions: prepared?.sourceExclusions ?? [], outputExclusions: prepared?.outputExclusions ?? [],
-                         exceeded: prepared?.exceeded ?? false)
+        return effectKey(a, area: area, sample: sampleArea(for: a, output: area), source: prepared?.sourceExclusions ?? [],
+                         output: prepared?.outputExclusions ?? [], exceeded: prepared?.exceeded ?? false)
+    }
+
+    /// Smart Eraser reads a ring around its output. Blur and pixelate read their own area.
+    private func sampleArea(for a: Annotation, output area: PixelRect) -> PixelRect {
+        a.kind == .smartErase ? SmartErase.samplingArea(area, scale: scale, width: pixelWidth, height: pixelHeight) : area
+    }
+
+    private func effectKey(_ a: Annotation, area: PixelRect, sample: PixelRect, source: [PixelRect], output: [PixelRect],
+                           exceeded: Bool) -> EffectKey {
+        // Smart Eraser has no strength control, so a strength change must not discard its patch.
+        EffectKey(kind: a.kind, rect: area, sample: sample, strength: a.kind == .smartErase ? 0 : a.style.strength,
+                  sourceExclusions: source, outputExclusions: output, exceeded: exceeded)
     }
 
     private func effectSource(_ key: EffectKey) -> CIImage? {

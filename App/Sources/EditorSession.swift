@@ -4,7 +4,6 @@ import ShareXCore
 struct EditorResult {
     let image: CGImage
     let scale: CGFloat
-    let displayID: CGDirectDisplayID
     let crop: CGRect
     let lastRegion: LastRegion?
 }
@@ -163,8 +162,7 @@ final class EditorSession: NSObject, NSTextFieldDelegate {
             refresh(); return
         }
         let layout = renderer.source.layout
-        end(.finished(EditorResult(image: image, scale: outputScale ?? renderer.scale,
-                                   displayID: layout?.participants(in: crop).first?.id ?? 0, crop: crop,
+        end(.finished(EditorResult(image: image, scale: outputScale ?? renderer.scale, crop: crop,
                                    lastRegion: layout.flatMap { LastRegion(crop: crop, layout: $0) })))
     }
     func cancel() { end(.cancelled) }

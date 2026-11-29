@@ -33,13 +33,13 @@ struct DesktopImageSource {
     }
 
     func scale(for crop: CGRect) -> CGFloat? {
-        tiles.filter { let r = $0.rect.intersection(crop); return !r.isNull && r.width > 0 && r.height > 0 }.map(\.scale).max()
+        tiles.filter { Geometry.hasArea($0.rect.intersection(crop)) }.map(\.scale).max()
     }
 
     func selection(_ crop: CGRect) -> CGRect? {
         guard [crop.minX, crop.minY, crop.maxX, crop.maxY].allSatisfy(\.isFinite) else { return nil }
         let r = crop.intersection(bounds)
-        return !r.isNull && r.width > 0 && r.height > 0 && scale(for: r) != nil ? r : nil
+        return Geometry.hasArea(r) && scale(for: r) != nil ? r : nil
     }
 
     func draw(in ctx: CGContext, area: CGRect) {

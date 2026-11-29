@@ -123,9 +123,7 @@ final class CaptureCoordinator {
 
     private func freezeOnce(for requested: CaptureStyle, showCursor: Bool) async throws -> DisplayCapture {
         let screens = NSScreen.screens
-        let layout = DesktopLayout(displays: screens.map {
-            .init(id: ScreenCapture.displayID(of: $0), frame: $0.frame, scale: $0.backingScaleFactor)
-        })
+        let layout = DesktopLayout(displays: ScreenCapture.currentDisplays())
         let savedRegion = settings.value.lastRegion
         let last = layout.flatMap { savedRegion?.resolve(layout: $0) }
         var style: CaptureStyle = requested == .lastRegion && last == nil ? .region : requested
@@ -166,18 +164,15 @@ final class CaptureCoordinator {
         // Active Monitor and a resolved Last Region cover the displays that they selected, and those have tiles here.
         // Every other style covers the full desktop.
         let coversSelection = style == .activeMonitor || style == .lastRegion
-        let desktop = Set(NSScreen.screens.map(ScreenCapture.displayID(of:)))
+        let desktop = Set(ScreenCapture.currentDisplays().map(\.id))
         let missing: Set<CGDirectDisplayID> = coversSelection ? [] : desktop.subtracting(frozen.map(\.displayID))
         return DisplayCapture(style: style, preset: preset, frozen: frozen, missing: missing)
     }
 
     /// Every tile belongs to a current display that still has the geometry of the capture.
     private func matchesCurrentLayout(_ frozen: [FrozenScreen]) -> Bool {
-        let screens = NSScreen.screens
-        return !frozen.isEmpty && frozen.allSatisfy { tile in
-            screens.contains { ScreenCapture.displayID(of: $0) == tile.displayID
-                && $0.frame == tile.frame && $0.backingScaleFactor == tile.scale }
-        }
+        let current = ScreenCapture.currentDisplays()
+        return !frozen.isEmpty && frozen.allSatisfy { current.contains(.init(id: $0.displayID, frame: $0.frame, scale: $0.scale)) }
     }
 
     /// A window captured live with transparent corners; border and shadow are drawn around it like any capture.
@@ -233,13 +228,7 @@ final class CaptureCoordinator {
         case CaptureError.windowGone, CaptureError.imageTooLarge, CaptureError.layoutChanged, CaptureError.captureFailed:
             // Not a fault, but silent beeps leave the user guessing.
             NSApp.activate()
-            #if SHAREX_E2E
-            if E2E.suppressAlerts { E2E.alertsShown += 1; break }   // E2E seam: no modal on a headless runner
-            #endif
-            let a = NSAlert()
-            a.messageText = "Screenshot could not be prepared"
-            a.informativeText = error.localizedDescription
-            a.runModal()
+            CaptureAlert.show(error.localizedDescription)
         default: NSSound.beep(); Log.capture.error("capture failed: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -256,11 +245,7 @@ final class CaptureCoordinator {
         guard let encoded else {
             let previous = NSWorkspace.shared.frontmostApplication
             NSApp.activate()
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Screenshot could not be prepared"
-            alert.informativeText = "No image was copied or saved. Try a smaller capture or close other apps to free memory."
-            alert.runModal()
+            CaptureAlert.show(CaptureAlert.noOutput)
             if NSWorkspace.shared.frontmostApplication == .current { Focus.restore(previous) }
             return
         }
@@ -271,6 +256,21 @@ final class CaptureCoordinator {
     }
 
 
+}
+
+/// The one alert for a capture that produced no image.
+@MainActor enum CaptureAlert {
+    static let noOutput = "No image was copied or saved. Try a smaller capture or close other apps to free memory."
+    static func show(_ detail: String) {
+        #if SHAREX_E2E
+        if E2E.suppressAlerts { E2E.alertsShown += 1; return }   // E2E seam: no modal on a headless runner
+        #endif
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Screenshot could not be prepared"
+        alert.informativeText = detail
+        alert.runModal()
+    }
 }
 
 /// Hand focus back to the app the user was in. If it is gone, terminated, or refuses activation, hide ShareX

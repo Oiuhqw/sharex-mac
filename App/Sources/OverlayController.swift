@@ -85,11 +85,10 @@ final class OverlayController: NSObject, NSWindowDelegate {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             add(window, view)
         }
-        let topology = NSScreen.screens.map { DesktopLayout.Display(id: ScreenCapture.displayID(of: $0), frame: $0.frame, scale: $0.backingScaleFactor) }
+        let topology = ScreenCapture.currentDisplays()
         topologyObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                let current = NSScreen.screens.map { DesktopLayout.Display(id: ScreenCapture.displayID(of: $0), frame: $0.frame, scale: $0.backingScaleFactor) }
-                if current != topology { self?.session?.cancel() }
+                if ScreenCapture.currentDisplays() != topology { self?.session?.cancel() }
             }
         }
     }
@@ -226,14 +225,6 @@ final class OverlayController: NSObject, NSWindowDelegate {
     }
 
 
-    private func reportPreparationFailure() {
-        #if SHAREX_E2E
-        if E2E.suppressAlerts { E2E.alertsShown += 1; return }
-        #endif
-        let alert = NSAlert(); alert.alertStyle = .warning
-        alert.messageText = "Screenshot could not be prepared"
-        alert.informativeText = "No image was copied or saved. Try a smaller capture or close other apps to free memory."
-        alert.runModal()
-    }
+    private func reportPreparationFailure() { CaptureAlert.show(CaptureAlert.noOutput) }
     func windowWillClose(_ notification: Notification) { session?.cancel() }
 }
