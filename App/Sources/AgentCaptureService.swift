@@ -306,7 +306,7 @@ final class AgentCaptureService {
             let stats = try await recorder.start()
             session = try await sessions.update(recording.id) { session in
                 session.state = .recording; session.startedAt = stats.startedAt
-                session.acceptedFrames = stats.acceptedFrames; session.droppedFrames = stats.droppedFrames
+                session.apply(stats)
             }
             recordingSnapshot = session
             recording.monitor = Task { @MainActor in await monitor(recording) }
@@ -352,7 +352,7 @@ final class AgentCaptureService {
                     session.artifacts[index].byteCount = published.1; session.artifacts[index].sha256 = published.2
                     session.artifacts[index].widthPixels = video.width; session.artifacts[index].heightPixels = video.height
                     session.artifacts[index].durationSeconds = video.duration
-                    session.acceptedFrames = video.statistics.acceptedFrames; session.droppedFrames = video.statistics.droppedFrames
+                    session.apply(video.statistics)
                     session.state = .completed; session.endedAt = Date(); session.stopReason = reason
                 }
                 recordingSnapshot = session
@@ -387,7 +387,7 @@ final class AgentCaptureService {
                 if ticks % 4 == 0 {
                     _ = try await targets.resolve(recording.selection, recording: true)
                     if let stats, var session = try? await sessions.load(recording.id) {
-                        session.acceptedFrames = stats.acceptedFrames; session.droppedFrames = stats.droppedFrames
+                        session.apply(stats)
                         recordingSnapshot = session
                     }
                 }
@@ -405,9 +405,7 @@ final class AgentCaptureService {
 
     private func status(_ id: UUID) async throws -> CaptureSession {
         var session = try await sessions.load(id)
-        if let active, active.id == id, let stats = await active.recorder?.statistics() {
-            session.acceptedFrames = stats.acceptedFrames; session.droppedFrames = stats.droppedFrames
-        }
+        if let active, active.id == id, let stats = await active.recorder?.statistics() { session.apply(stats) }
         return session
     }
     private func stopActive(reason: String) async {
@@ -423,5 +421,12 @@ final class AgentCaptureService {
     }
     private static func failure(_ error: Error, defaultCode: AgentErrorCode = .captureFailed) -> AgentFailure {
         error as? AgentFailure ?? AgentFailure(defaultCode, error.localizedDescription)
+    }
+}
+
+private extension CaptureSession {
+    mutating func apply(_ statistics: RecorderStatistics) {
+        acceptedFrames = statistics.acceptedFrames; droppedFrames = statistics.droppedFrames
+        longestSourceGapSeconds = statistics.longestSourceGapSeconds
     }
 }

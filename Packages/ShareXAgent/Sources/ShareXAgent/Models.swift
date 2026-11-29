@@ -108,6 +108,9 @@ public struct CaptureSession: Codable, Equatable, Sendable {
     public var failure: AgentFailure?
     public var droppedFrames: Int
     public var acceptedFrames: Int
+    /// The longest time in which the capture source delivered no new frame. A recording has a value.
+    /// A manifest from an earlier version has none.
+    public var longestSourceGapSeconds: Double?
     public var artifacts: [CaptureArtifact]
     public var markers: [SessionMarker]
     public init(id: UUID = UUID(), source: CaptureTarget, selection: CaptureSelection, options: RecordingOptions? = nil, origin: CaptureOrigin = .agent) {
@@ -118,7 +121,7 @@ public struct CaptureSession: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case origin, id, createdAt, source, selection, options, state, startedAt, endedAt, stopReason, failure
-        case droppedFrames, acceptedFrames, artifacts, markers
+        case droppedFrames, acceptedFrames, longestSourceGapSeconds, artifacts, markers
     }
 
     public init(from decoder: any Decoder) throws {
@@ -137,6 +140,7 @@ public struct CaptureSession: Codable, Equatable, Sendable {
         failure = try values.decodeIfPresent(AgentFailure.self, forKey: .failure)
         droppedFrames = try values.decode(Int.self, forKey: .droppedFrames)
         acceptedFrames = try values.decode(Int.self, forKey: .acceptedFrames)
+        longestSourceGapSeconds = try values.decodeIfPresent(Double.self, forKey: .longestSourceGapSeconds)
         artifacts = try values.decode([CaptureArtifact].self, forKey: .artifacts)
         markers = try values.decode([SessionMarker].self, forKey: .markers)
     }

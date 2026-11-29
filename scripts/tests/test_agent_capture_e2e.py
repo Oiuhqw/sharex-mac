@@ -257,6 +257,21 @@ class StaticWindowTests(FixtureGeometry):
         result = self.expectation("window", "recording")
         self.assertEqual(result["motion"], "animated")
         self.assertNotIn("staticWindow", result)
+        self.assertEqual(result["maximumFrameGap"], 0.5)
+
+    def test_a_continuous_source_keeps_the_fixed_frame_gap_limit(self):
+        for source_gap in (0, 1 / 15, 0.30, 0.40):
+            self.assertEqual(DRIVER.frame_gap_limit(source_gap, 15), 0.5)
+
+    def test_a_video_may_not_have_a_longer_gap_than_its_stalled_source(self):
+        # The source delivered no frame for 505 ms. A video with that gap kept every frame.
+        limit = DRIVER.frame_gap_limit(0.505, 15)
+        self.assertAlmostEqual(limit, 0.605)
+        self.assertGreater(limit, 0.505)
+        # A video with a much longer gap than its source lost frames, so the limit stays near the source.
+        self.assertLess(limit, 0.505 + 2 / 15)
+        result = DRIVER.media_expectation(self.fixture, self.target, "window", "recording", [0], frame_gap=limit)
+        self.assertAlmostEqual(result["maximumFrameGap"], 0.605)
 
     def test_changed_draws_tick_stage_or_identity_cannot_unlock_sparse_validation(self):
         for field in ("draws", "tick", "stage", "pid", "windowID"):

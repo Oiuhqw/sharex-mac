@@ -52,6 +52,7 @@ struct RecorderStatistics: Sendable {
     let droppedFrames: Int
     let startedAt: Date?
     let durationSeconds: Double
+    let longestSourceGapSeconds: Double
 }
 
 struct RecordedVideo: Sendable {
@@ -62,7 +63,8 @@ struct RecordedVideo: Sendable {
 }
 
 @MainActor final class ScreenRecorder {
-    private let statisticsValue = RecorderStatistics(acceptedFrames: 1, droppedFrames: 0, startedAt: Date(), durationSeconds: 1)
+    private let statisticsValue = RecorderStatistics(acceptedFrames: 1, droppedFrames: 0, startedAt: Date(), durationSeconds: 1,
+                                                     longestSourceGapSeconds: 0.25)
     init(target: CaptureTargets.Resolved, options: RecordingOptions, url: URL,
          onFailure: @escaping @Sendable (AgentFailure) -> Void,
          onLimit: @escaping @Sendable (String) -> Void) throws {

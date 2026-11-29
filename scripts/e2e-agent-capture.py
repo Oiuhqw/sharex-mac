@@ -36,6 +36,8 @@ OPERATIONS = (
 )
 TERMINAL = {"completed", "failed", "interrupted"}
 RETRY_ADVICE = {"same_request_id", "new_request_id"}
+# The longest time between two frames of an animated recording when its source was continuous.
+FRAME_GAP_LIMIT = 0.5
 # These codes give the same advice in every case. A request that ShareX refuses with one of the first three leaves
 # nothing under its request ID. A conflicting request ID belongs to other content.
 RETRY_BY_CODE = {"invalid_request": "same_request_id", "busy": "same_request_id", "session_not_found": "same_request_id",
@@ -240,7 +242,18 @@ def decode_response(response, request_id=None, error=None):
     return response["result"]
 
 
-def media_expectation(fixture, target, mode, kind, stages, minimum=0, maximum=60, fps=15, static_window=None):
+def frame_gap_limit(source_gap, fps):
+    """The longest frame gap that a recording may have.
+
+    The recorder must keep every frame that macOS delivers. The video may therefore have no longer gap than its
+    source, plus one and a half frame intervals for timestamp rounding. A continuous source keeps the fixed limit.
+    A stalled source is a property of the host, which the caller reports and does not count against the recorder.
+    """
+    return max(FRAME_GAP_LIMIT, source_gap + 1.5 / fps)
+
+
+def media_expectation(fixture, target, mode, kind, stages, minimum=0, maximum=60, fps=15, static_window=None,
+                      frame_gap=FRAME_GAP_LIMIT):
     window = fixture["windowBounds"]
     display = fixture["displayBounds"]
     window_rect = (window["X"] - display["x"], window["Y"] - display["y"],
@@ -269,7 +282,8 @@ def media_expectation(fixture, target, mode, kind, stages, minimum=0, maximum=60
             "anchors": [anchor(x, y, list(rgb)) for (x, y), rgb in
                         zip(((0.3, 0.3), (0.7, 0.3), (0.3, 0.7), (0.7, 0.7)), COLORS)],
             "marker": anchor(0.5, 0.5, [0, 255, 255]), "stages": stages,
-            "minimumDuration": minimum, "maximumDuration": maximum, "fps": fps, "motion": "animated"}
+            "minimumDuration": minimum, "maximumDuration": maximum, "fps": fps, "maximumFrameGap": frame_gap,
+            "motion": "animated"}
     if static_window is not None:
         proof = static_window_proof(static_window["before"], static_window["stopRequested"], static_window["after"])
         require(kind == "recording" and mode == "window" and stages == [proof["before"]["stage"]],
@@ -654,9 +668,13 @@ class Run:
         require(bool(artifacts), f"Session has no {kind} artifact.")
         artifact = artifacts[-1]
         require(artifact["state"] == "completed", "Incomplete media cannot pass native capture evaluation.")
-        expected = media_expectation(self.geometry, target, mode, kind, stages, minimum, maximum,
-                                     fps=(session.get("options") or {}).get("fps", 15),
-                                     static_window=static_window)
+        fps = (session.get("options") or {}).get("fps", 15)
+        source_gap = session.get("longestSourceGapSeconds", 0)
+        if kind == "recording":
+            require(isinstance(source_gap, (int, float)) and not isinstance(source_gap, bool) and source_gap >= 0
+                    and "longestSourceGapSeconds" in session, "Recording does not report the longest gap of its source.")
+        expected = media_expectation(self.geometry, target, mode, kind, stages, minimum, maximum, fps=fps,
+                                     static_window=static_window, frame_gap=frame_gap_limit(source_gap, fps))
         expected_path = self.evidence.path("media-expectation", "json")
         write_json(expected_path, expected)
         media = Path(artifact["path"])
@@ -682,6 +700,13 @@ class Run:
                     "Manifest duration differs from the decoded video.")
             require(session["acceptedFrames"] >= verification["frameCount"] and session["droppedFrames"] >= 0,
                     "Recording frame metrics contradict the independently decoded video.")
+            verification["sourceGapSeconds"] = source_gap
+            verification["sourceStall"] = verification["motion"] == "animated" and source_gap > FRAME_GAP_LIMIT
+            if verification["sourceStall"]:
+                self.evidence.emit("source_stall", sessionID=session["id"], sourceGapSeconds=source_gap,
+                                   videoGapSeconds=verification["maximumFrameGapSeconds"])
+                print(f"::warning::The capture source delivered no frame for {source_gap:.3f} s in session {session['id']}. "
+                      f"The video has a {verification['maximumFrameGapSeconds']:.3f} s gap and lost no frame.", flush=True)
         return verification
 
     def validate_manifest(self, session):
@@ -1030,6 +1055,7 @@ def main():
                                  "failedSteps": sum(step["status"] == "failed" for step in evidence.steps),
                                  "blockedSteps": sum(step["status"] == "blocked" for step in evidence.steps),
                                  "sessions": len(run.sessions), "artifacts": sum(session["artifacts"] for session in run.sessions),
+                                 "sourceStalls": sum(bool((step.get("media") or {}).get("sourceStall")) for step in evidence.steps),
                                  "metricSamples": len(samples),
                                  "peakRSSKiB": max((sample["rssKiB"] for sample in samples), default=None),
                                  "medianPSCPUPercent": statistics.median(sample["psCPUPercent"] for sample in samples) if samples else None},
