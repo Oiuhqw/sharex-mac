@@ -153,10 +153,10 @@ Use **Preview capture sound** in Output settings to hear the short shutter click
 
 If a selected area exceeds the output limit, the editor stays open with a size message. Choose **Crop**, reduce the area, and click **Done**. The limit is 64 Mi pixels. The image uses the highest scale of the displays that the crop touches. The app does not reduce image detail to fit the limit.
 
-If the display layout changes while you edit, the session cancels. Start a new capture after the displays settle.
+If you connect, disconnect, or move a display at the moment of a capture, ShareX captures again after the displays settle. You do not need to do anything. If the display layout changes while you edit, the session cancels. Start a new capture after the displays settle.
 
 ## Understand the validation limits
 
 The [0.1.3 assessment](../reviews/multidisplay-0.1.3.md) records automated native checks on real virtual-display geometry at 1x and 2x. Those checks use deterministic frozen tiles and actual ScreenCaptureKit editor-window images.
 
-Physical mouse transitions, separate Spaces, physical display hot-plug, real mixed-density display capture, physical shortcuts, and interactive permission prompts remain checks for physical Macs.
+The README lists the [checks that need a physical Mac](../README.md#check-on-physical-macs).

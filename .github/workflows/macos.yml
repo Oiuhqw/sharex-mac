@@ -1,4 +1,5 @@
-# Builds the app unsigned and runs the core tests on one macOS runner.
+# Builds the app unsigned on one macOS runner. Runs the package tests, the native E2E suites, and the Release
+# performance and resource checks.
 name: macOS
 
 on:

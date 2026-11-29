@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the --e2e driver against the built app on a GitHub macOS runner. Writes reviews/e2e-out/.
+# Runs the --e2e driver against the built app on a GitHub macOS runner. Writes e2e-out/.
 set -u
 APP="$PWD/build/Build/Products/Debug/ShareX.app"; BIN="$APP/Contents/MacOS/ShareX"; OUT="$PWD/e2e-out"
 mkdir -p "$OUT"

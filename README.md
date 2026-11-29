@@ -95,11 +95,11 @@ Keep the signing team and bundle ID, `com.sharexmac.ShareX`, stable. Screen Reco
 
 ## Build and verification
 
-The [current verification report](.audit/capture-polish-verification.md) records the capture and editor checks. The [performance assessment](.audit/performance-finalization.md) records CPU and RAM measurements from three native runs. Each release's notes identify its source and validation run. `INSTALL.txt` is part of the DMG, so an earlier diagnostic package does not establish the final package identity.
+The [0.1.6 verification report](reviews/capture-0.1.6/capture-polish-verification.md) records the capture and editor checks of that version. The [performance assessment](reviews/capture-0.1.6/performance-finalization.md) records CPU and RAM measurements from three native runs of that version. The [review index](reviews/README.md) lists the evidence for each later version. Each release's notes identify its source and validation run. `INSTALL.txt` is part of the DMG, so an earlier diagnostic package does not establish the final package identity.
 
 The `macOS` workflow runs script tests, core XCTest cases, AddressSanitizer, native app E2E, shortcut recovery, two virtual-display layouts, and Release resource checks. Job logs retain check summaries, selected native images, and performance JSON. Actions artifact storage is opt-in.
 
-The virtual-display driver uses real `NSScreen` geometry with one 1x display and one 2x display. Frozen tile images are deterministic fixtures. ScreenCaptureKit captures the actual editor windows for native comparison. This coverage does not certify physical mouse transitions, separate Spaces, physical hot-plug, real mixed-density display capture, interactive permission prompts, or physical shortcut use.
+The virtual-display driver uses real `NSScreen` geometry with one 1x display and one 2x display. Frozen tile images are deterministic fixtures. ScreenCaptureKit captures the actual editor windows for native comparison. This coverage does not replace the [checks on physical Macs](#check-on-physical-macs).
 
 The strict metrics validator checks 28 timing series, six paired renderer cases, and two resource scenarios. The hover gate requires Release p95 main-thread CPU below 2 ms and checks event delivery. Wall time and display-link callbacks remain diagnostics. They do not measure physical screen presentation time. No relative speedup is claimed from a hosted-runner sample.
 
@@ -107,7 +107,7 @@ The main validation workflow packages only after its validation job succeeds. Th
 
 The owner keeps the `macOS` and `DMG` workflows disabled between validation sessions. See [Build and publish a release](docs/RELEASING.md) for free standard-runner validation, draft uploads, package checks, and publication.
 
-The earlier 47-unit security audit covers `e8f9596`. It is not a security audit of the complete 0.2.0 patch. The full fuzz campaign remains incomplete. See the [review index](reviews/README.md) for the historical scope.
+The earlier 47-unit security audit covers `e8f9596`. It is not a security audit of any later version. No full fuzz campaign has run. The core tests include deterministic property tests. See the [review index](reviews/README.md) for the scope of each report.
 
 ## Check on physical Macs
 
@@ -117,7 +117,7 @@ The following checks require physical hardware or interactive macOS behavior:
 - Drag rectangular and freehand selections across physical displays in both directions. Include mixed scale, negative origins, and separate Spaces.
 - Annotate before region selection on each display. Choose Region or press Tab, then release the final selection and check the clipboard.
 - Edit fullscreen captures on each original display. Click tool icons, Style, Undo, Redo, Delete selected, Done, and Cancel on every panel.
-- Move, resize, or disconnect a participating display before and during capture. Check fresh Last Region selection and safe session cancellation.
+- Move, resize, or disconnect a participating display before and during capture. Check that the capture includes every display, that Last Region starts a fresh selection, and that a change during editing cancels the session.
 - Paste captures into Preview and another app. Check dimensions, transparent gaps, freehand edges, and redaction coverage.
 - Use the assigned global shortcut while another app is active. Check custom bindings after relaunch.
 - Confirm that overlays cover fullscreen apps and that the countdown does not appear in the output.

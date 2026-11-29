@@ -1,14 +1,28 @@
+# Xcode and Swift build output
 *.xcodeproj/
 .build/
 DerivedData/
 .swiftpm/
-Local.xcconfig
 build/
 build-agent/
-agent-e2e-out/
-agent-setup-out/
-agent-clients-out/
-.audit/agent-capture-runs/
+Local.xcconfig
 xcodebuild.log
 smoke.log
 __pycache__/
+
+# Test and validation output
+e2e-out/
+perf-out/
+agent-e2e-out/
+agent-setup-out/
+agent-clients-out/
+desktop-maintenance-out/
+
+# TLA+ model checker output
+formal/states/
+formal/*_TTrace_*
+formal/*.out
+
+# Local working folders
+.audit/
+.agents/

@@ -22,7 +22,7 @@ Use this procedure after the source changes pass native validation and independe
 1. Set `TAG` to the version tag and `SOURCE` to the full merged commit SHA. The tag must be a lightweight tag at that exact source. Create it once, then create a draft release with prepared notes.
 
    ```sh
-   TAG=v0.1.6
+   TAG=v0.2.1
    SOURCE=FULL_MERGED_COMMIT_SHA
    gh api repos/Oiuhqw/sharex-mac/git/refs -f ref="refs/tags/$TAG" -f sha="$SOURCE"
    gh release create "$TAG" --repo Oiuhqw/sharex-mac --verify-tag --target "$SOURCE" --draft --title "ShareX for macOS ${TAG#v}" --notes-file release-notes.md

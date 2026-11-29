@@ -14,7 +14,7 @@ The toolbar stays at the safe top of each panel. Direct tool icons and separate 
 
 ## Native test inputs
 
-The [current verification report](../.audit/capture-polish-verification.md) records the latest source identity, exact results, and diagnostic artifacts. The [0.1.3 assessment](../reviews/multidisplay-0.1.3.md) retains the original multi-display validation. The dedicated driver runs two layouts with real `NSScreen` displays:
+The [0.1.6 verification report](../reviews/capture-0.1.6/capture-polish-verification.md) records the source identity, exact results, and diagnostic artifacts of that version. The [0.1.3 assessment](../reviews/multidisplay-0.1.3.md) retains the original multi-display validation. The dedicated driver runs two layouts with real `NSScreen` displays:
 
 | Layout | Display modes | Coverage |
 | --- | --- | --- |
