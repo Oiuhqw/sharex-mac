@@ -45,9 +45,7 @@ public enum OperationCatalog {
             description = "Start silent H.264 MP4 recording. Returns after the writer accepts the first complete frame. A window target records that window only, without its menus, pop-ups, and dialogs, and a window resize stops the recording. To record what a person sees, use the window's display as target and its displayRegion as region. Up to \(limits.maxConcurrentRecordings) recordings can run at one time."
             properties = selectionProperties.merging([
                 "fps": number(1, 60, integer: true), "maxDurationSeconds": number(1, Double(limits.maxDurationSeconds)),
-                "maxBytes": number(1_048_576, Double(limits.maxRecordingBytes), integer: true),
-                "showClicks": .object(["type": .string("boolean"), "default": .bool(false),
-                    "description": .string("Draw a ring at each click of the real mouse. Needs macOS 15 or later. A browser or device driver does not use the real mouse.")])
+                "maxBytes": number(1_048_576, Double(limits.maxRecordingBytes), integer: true)
             ]) { first, _ in first }; required = ["target"]
         case .recordingStatus:
             description = "Read recording state, accepted and dropped frames, artifacts, and failure details."
@@ -111,8 +109,7 @@ public enum OperationCatalog {
             let defaults = RecordingOptions()
             return .recordingStart(try selection(), RecordingOptions(fps: Int(numeric("fps", default: Double(defaults.fps))),
                 maxDurationSeconds: numeric("maxDurationSeconds", default: defaults.maxDurationSeconds),
-                maxBytes: Int64(numeric("maxBytes", default: Double(defaults.maxBytes))),
-                showClicks: args["showClicks"] == .bool(true)))
+                maxBytes: Int64(numeric("maxBytes", default: Double(defaults.maxBytes)))))
         case .recordingStatus: return .recordingStatus(try sessionID())
         case .recordingStop: return .recordingStop(try sessionID())
         case .sessionMark:

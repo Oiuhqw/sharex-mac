@@ -26,7 +26,7 @@ The source branch also changes capture and agent behavior:
 - The magnifier counts the pixels of the display under the pointer when the displays have different scales.
 - A failed agent reply has a `retry` value that names the request ID to use next. Each agent error code names one cause. See the [agent capture guide](docs/AGENT-CAPTURE.md#retry-a-request).
 - A recording reports `longestSourceGapSeconds`, the longest time in which macOS delivered no new frame.
-- Agents can record a click-through. A window target gives the display region that it covers, markers become a caption file next to the video, real mouse clicks can show as rings, and up to four agent recordings run at one time. `capabilities` gives the list `activeSessionIDs` in place of `activeSessionID`. See the [agent capture guide](docs/AGENT-CAPTURE.md#record-a-click-through).
+- Agents can record a click-through. A window target gives the display region that it covers, markers become a caption file next to the video, and up to four agent recordings run at one time. `capabilities` gives the list `activeSessionIDs` in place of `activeSessionID`. See the [agent capture guide](docs/AGENT-CAPTURE.md#record-a-click-through).
 
 ## Capture and edit
 

@@ -121,7 +121,7 @@ VLC, IINA, and mpv load a caption file that has the name of the video. QuickTime
 
 A browser driver or a device driver sends its clicks to the application directly. The real mouse pointer does not move, and ShareX cannot see those clicks. Let the driver show them. Highlight the element in the page before the click, or turn on the touch indicators of the simulator. Add a marker that names the step.
 
-For clicks of the real mouse, add `--include-cursor` and `--show-clicks` to `recording start`. In MCP, set `includeCursor` and `showClicks`. macOS then draws the pointer and a ring at each click. `showClicks` needs macOS 15 or later. On macOS 14 the start returns `invalid_request`.
+For work with the real mouse, add `--include-cursor` to `recording start`. In MCP, set `includeCursor`. The video then shows the pointer. ShareX draws no mark at a click.
 
 ### Record more than one run
 

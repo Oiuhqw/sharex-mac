@@ -47,21 +47,9 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
     public let fps: Int
     public let maxDurationSeconds: Double
     public let maxBytes: Int64
-    /// Draw a ring at each click of the real mouse. A manifest from an earlier version has no value.
-    public let showClicks: Bool
     public init(fps: Int = 30, maxDurationSeconds: Double = Double(CaptureLimits().defaultDurationSeconds),
-                maxBytes: Int64 = CaptureLimits().maxRecordingBytes, showClicks: Bool = false) {
-        self.fps = fps; self.maxDurationSeconds = maxDurationSeconds; self.maxBytes = maxBytes; self.showClicks = showClicks
-    }
-
-    private enum CodingKeys: String, CodingKey { case fps, maxDurationSeconds, maxBytes, showClicks }
-
-    public init(from decoder: any Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        fps = try values.decode(Int.self, forKey: .fps)
-        maxDurationSeconds = try values.decode(Double.self, forKey: .maxDurationSeconds)
-        maxBytes = try values.decode(Int64.self, forKey: .maxBytes)
-        showClicks = try values.decodeIfPresent(Bool.self, forKey: .showClicks) ?? false
+                maxBytes: Int64 = CaptureLimits().maxRecordingBytes) {
+        self.fps = fps; self.maxDurationSeconds = maxDurationSeconds; self.maxBytes = maxBytes
     }
 }
 

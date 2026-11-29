@@ -28,18 +28,11 @@ final class ScreenRecorder {
     private let height: Int
     private var finishTask: Task<RecordedVideo, Error>?
 
-    /// macOS draws the click rings. Earlier systems have no setting for them.
-    static var supportsClickRings: Bool {
-        if #available(macOS 15.0, *) { return true }
-        return false
-    }
-
     init(target: CaptureTargets.Resolved, options: RecordingOptions, url: URL,
          onFailure: @escaping @Sendable (AgentFailure) -> Void,
          onLimit: @escaping @Sendable (String) -> Void) throws {
         partialURL = url; width = target.configuration.width; height = target.configuration.height
         target.configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps))
-        if options.showClicks, #available(macOS 15.0, *) { target.configuration.showMouseClicks = true }
         writer = try CaptureVideoWriter(url: url, width: width, height: height, options: options, onFailure: onFailure, onLimit: onLimit)
         stream = SCStream(filter: target.filter, configuration: target.configuration, delegate: writer)
         try stream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writer.queue)

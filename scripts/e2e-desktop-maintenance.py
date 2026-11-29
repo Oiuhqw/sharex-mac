@@ -263,7 +263,7 @@ class Run(SETUP.Run):
         self.owned_session_ids.add(session["id"])
         require(session["source"]["kind"] == mode and session["selection"]["includeCursor"] is cursor,
                 "Manual target or cursor option does not match the selected UI control.")
-        require(session["options"] == {"fps": 30, "maxDurationSeconds": 1800, "maxBytes": 2_147_483_648, "showClicks": False},
+        require(session["options"] == {"fps": 30, "maxDurationSeconds": 1800, "maxBytes": 2_147_483_648},
                 "Manual recording did not use the documented default limits.")
         if mode == "window":
             require(session["source"]["name"] == self.geometry["title"], "Manual capture selected a different window.")
@@ -350,47 +350,6 @@ class Run(SETUP.Run):
             ended = self.cli("recording.stop", {"sessionID": started["id"]})
             self.validate_manifest(ended)
             self.validate_media(ended, "window", "recording", [0], minimum=1, maximum=30)
-            self.enable_agents(False)
-        with self.evidence.step("real_mouse_click_draws_a_ring_only_with_show_clicks") as step:
-            self.enable_agents(True)
-            targets = self.cli("targets.list")["targets"]
-            window = next(item for item in targets if item["kind"] == "window" and item["name"] == self.geometry["title"])
-            # A part of the fixture that stays still in static mode. macOS delivers a frame only when the picture
-            # changes, so each frame after the click is a change that the click made.
-            region = {"x": window["displayRegion"]["x"] + 128, "y": window["displayRegion"]["y"] + 96, "width": 384, "height": 288}
-            display = self.geometry["displayBounds"]
-            point = (display["x"] + region["x"] + 192, display["y"] + region["y"] + 144)
-            self.control("mode", mode="static")
-            self.control("front", floating=True)
-            frames = {}
-            # The first two cases hold the button for 0.4 seconds, and their results are required. The last two cases
-            # are observations: a press and release at the same instant, and a click with the pointer in the video.
-            for label, show, cursor, hold in (("withoutClickRings", False, False, 0.4), ("withClickRings", True, False, 0.4),
-                                              ("withClickRingsAndNoHold", True, False, 0),
-                                              ("withClickRingsAndPointer", True, True, 0.4)):
-                started = self.cli("recording.start", {"target": window["display"], "region": region, "fps": 30,
-                                                       "maxDurationSeconds": 20, "showClicks": show, "includeCursor": cursor})
-                time.sleep(1)
-                still = self.control("observe")
-                before = self.cli("recording.status", {"sessionID": started["id"]})["acceptedFrames"]
-                self.helper("click", x=point[0], y=point[1], hold=hold)
-                time.sleep(1.5)
-                after = self.cli("recording.status", {"sessionID": started["id"]})["acceptedFrames"]
-                unchanged = self.control("observe")
-                ended = self.cli("recording.stop", {"sessionID": started["id"]})
-                require(ended["state"] == "completed" and ended["options"]["showClicks"] is show,
-                        "The click check recording did not complete with its click ring option.")
-                require(still["mode"] == "static" and all(unchanged[key] == still[key] for key in ("mode", "draws", "tick", "stage")),
-                        "The fixture changed its picture during the click check.")
-                self.validate_manifest(ended)
-                frames[label] = after - before
-            self.control("mode", mode="animated")
-            self.control("front", floating=False)
-            step["framesAfterClick"] = frames
-            require(frames["withoutClickRings"] == 0,
-                    f"A click changed {frames['withoutClickRings']} frames of a recording that has no click rings.")
-            require(frames["withClickRings"] >= 2,
-                    f"A real mouse click drew no ring into a recording with showClicks: {frames}.")
             self.enable_agents(False)
 
     def maintenance_snapshot(self, include_evidence=True):

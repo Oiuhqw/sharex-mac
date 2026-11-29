@@ -63,7 +63,6 @@ struct RecordedVideo: Sendable {
 }
 
 @MainActor final class ScreenRecorder {
-    static let supportsClickRings = true
     private let statisticsValue = RecorderStatistics(acceptedFrames: 1, droppedFrames: 0, startedAt: Date(), durationSeconds: 1,
                                                      longestSourceGapSeconds: 0.25)
     init(target: CaptureTargets.Resolved, options: RecordingOptions, url: URL,

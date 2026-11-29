@@ -290,9 +290,6 @@ final class AgentCaptureService {
                 : manual ? "A manual recording is active. Retry after it ends."
                 : "\(limit) recordings are active, which is the limit. Stop one, then retry. Active sessions: \(active).")
         }
-        guard !options.showClicks || ScreenRecorder.supportsClickRings else {
-            throw AgentFailure(.invalidRequest, "showClicks needs macOS 15 or later. Start the recording without it.")
-        }
         try requireCaptureAccess(origin: origin)
         recordingError = nil
         ended = nil

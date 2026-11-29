@@ -47,7 +47,6 @@ ROOT = Path(__file__).resolve().parent
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PREVIEW_LONGEST_SIDE = 1568
 STORAGE_FIELDS = ("sessionCount", "sessionLimit", "unreadableSessions")
-CLI_SWITCHES = {"includeCursor": "--include-cursor", "showClicks": "--show-clicks"}
 CAPTION_FILE = "capture.srt"
 CAPTION_MILLISECONDS = 5000
 # A caption time has whole milliseconds. Python and Swift round a half millisecond in different directions.
@@ -542,9 +541,9 @@ class Run:
         for key, value in (arguments or {}).items():
             if key == "region":
                 command.extend(["--region", ",".join(str(value[part]) for part in ("x", "y", "width", "height"))])
-            elif key in CLI_SWITCHES:
+            elif key == "includeCursor":
                 if value:
-                    command.append(CLI_SWITCHES[key])
+                    command.append("--include-cursor")
             else:
                 command.extend(["--" + names.get(key, key), str(value)])
         command.extend(["--request-id", request_id])
@@ -894,8 +893,6 @@ class Run:
             retry = self.cli("recording.start", options, request_id)
             require(retry["id"] == session_id, "Duplicate start created another session.")
             self.cli("recording.start", {**options, "fps": 30}, request_id, error="request_conflict")
-            client.call("recording.start", {**self.selection("window"), "showClicks": "yes"}, error="invalid_request")
-            client.call("screenshot", {**self.selection("window"), "showClicks": True}, error="invalid_request")
             checkpoint = self.cli("screenshot", {**self.selection("window"), "sessionID": session_id})
             self.validate_media(checkpoint, "window", "screenshot", [0])
             client.close()
@@ -926,11 +923,9 @@ class Run:
         with self.evidence.step("window_and_its_display_area_record_together_with_captions") as step:
             self.control("stage", stage=0)
             window = client.call("recording.start", {**self.selection("window"), "fps": 15, "maxDurationSeconds": 30})
-            area = self.cli("recording.start", {**self.selection("area"), "fps": 15, "maxDurationSeconds": 30, "showClicks": True})
+            area = self.cli("recording.start", {**self.selection("area"), "fps": 15, "maxDurationSeconds": 30})
             require(window["state"] == "recording" and area["state"] == "recording" and window["id"] != area["id"],
                     "A second recording did not start while the first one ran.")
-            require(area["options"]["showClicks"] is True and window["options"]["showClicks"] is False,
-                    "The session does not record the click ring option of its recording.")
             require(self.cli("capabilities")["activeSessionIDs"] == [window["id"], area["id"]],
                     "Capabilities do not list both recordings, oldest first.")
             labels = ["Stage 0 is on the screen", "Stage 1 is on the screen", "Stage 2 is on the screen"]

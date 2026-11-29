@@ -96,39 +96,36 @@ private func region(_ x: Double, _ y: Double, _ width: Double, _ height: Double)
     #expect(displayWire["display"] == nil && displayWire["displayRegion"] == nil)
 }
 
-@Test func clickRingsAreARecordingOptionOnly() throws {
-    let on = AgentRequest(operation: .recordingStart, arguments: ["target": .string("display"), "showClicks": .bool(true)])
-    #expect(try OperationCatalog.validate(on) == .recordingStart(CaptureSelection(target: "display"), RecordingOptions(showClicks: true)))
-    guard case .request(let cli) = try AgentCLI.parse(["recording", "start", "--target", "display", "--show-clicks"]) else {
-        Issue.record("Expected a request"); return
-    }
-    #expect(cli.arguments == on.arguments)
-    for bad in [AgentRequest(operation: .screenshot, arguments: ["target": .string("display"), "showClicks": .bool(true)]),
-                AgentRequest(operation: .recordingStart, arguments: ["target": .string("display"), "showClicks": .string("yes")])] {
-        #expect(throws: AgentFailure.self) { try OperationCatalog.validate(bad) }
-    }
-    #expect(throws: AgentFailure.self) { try AgentCLI.parse(["recording", "start", "--target", "display", "--show-clicks", "--show-clicks"]) }
+@Test func recordingOptionsOnTheWireStayAsTheyWere() throws {
+    // A harness and stored manifests compare this object, so a new key is a contract change.
+    let wire = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(RecordingOptions()))
+    #expect(wire == ["fps": .number(30), "maxDurationSeconds": .number(1800), "maxBytes": .number(2_147_483_648)])
 }
 
 @Test func manifestFromAnEarlierVersionDecodesWithoutTheNewFields() throws {
-    let display = CaptureTarget(token: "display", kind: .display, name: "Test", widthPoints: 1920, heightPoints: 1080, pixelScale: 2)
-    var session = CaptureSession(source: display, selection: CaptureSelection(target: "display"), options: RecordingOptions(showClicks: true))
+    let window = CaptureTarget(token: "w", kind: .window, name: "Browser", widthPoints: 640, heightPoints: 480, pixelScale: 2,
+                               display: "display", displayRegion: region(60, 40, 640, 480))
+    var session = CaptureSession(source: window, selection: CaptureSelection(target: "w"), options: RecordingOptions())
     var recording = CaptureArtifact(kind: .recording, state: .completed)
     recording.captionsPath = "/sessions/a/b/capture.srt"
+    recording.source = window
     session.artifacts = [recording]
     let stored = try JSONEncoder().encode(session)
     #expect(try JSONDecoder().decode(CaptureSession.self, from: stored) == session)
 
+    // An earlier version wrote no placement on a target and no caption path on an artifact.
     var earlier = try JSONDecoder().decode([String: JSONValue].self, from: stored)
-    guard case .object(var options) = earlier["options"], case .array(let artifacts) = earlier["artifacts"],
+    guard case .object(var source) = earlier["source"], case .array(let artifacts) = earlier["artifacts"],
           case .object(var artifact) = artifacts.first else { Issue.record("Unexpected manifest shape"); return }
-    options["showClicks"] = nil
+    source["display"] = nil
+    source["displayRegion"] = nil
     artifact["captionsPath"] = nil
-    earlier["options"] = .object(options)
+    artifact["source"] = .object(source)
+    earlier["source"] = .object(source)
     earlier["artifacts"] = .array([.object(artifact)])
     let decoded = try JSONDecoder().decode(CaptureSession.self, from: JSONEncoder().encode(earlier))
-    #expect(decoded.options == RecordingOptions())
-    #expect(decoded.artifacts.first?.captionsPath == nil)
+    #expect(decoded.source.display == nil && decoded.source.displayRegion == nil && decoded.source.name == "Browser")
+    #expect(decoded.artifacts.first?.captionsPath == nil && decoded.artifacts.first?.source == decoded.source)
     #expect(decoded.id == session.id)
 }
 
@@ -150,14 +147,10 @@ private func region(_ x: Double, _ y: Double, _ width: Double, _ height: Double)
     #expect(start.description.contains("displayRegion") && start.description.contains("\(CaptureLimits().maxConcurrentRecordings) recordings"))
     #expect(OperationCatalog.definition(for: .targetsList).description.contains("displayRegion"))
     #expect(OperationCatalog.definition(for: .recordingStop).description.contains("captionsPath"))
-    guard case .object(let schema) = start.inputSchema, case .object(let properties) = schema["properties"] else {
-        Issue.record("Missing schema"); return
-    }
-    #expect(properties["showClicks"] != nil)
     let server = MCPServer { .success($0.id, .object([:])) }
     let response = try rpc(server, #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#)
     guard case .object(let result) = response["result"], case .string(let instructions) = result["instructions"] else {
         Issue.record("Missing instructions"); return
     }
-    for word in ["displayRegion", "session_mark", "showClicks", "includeCursor"] { #expect(instructions.contains(word)) }
+    for word in ["displayRegion", "session_mark", "highlight", "includeCursor"] { #expect(instructions.contains(word)) }
 }
