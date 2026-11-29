@@ -34,7 +34,7 @@ final class FinalReviewRegressionTests: XCTestCase {
         XCTAssertEqual(s.options.borderWidth, CaptureOptions.maxBorderWidth)
         XCTAssertEqual(s.options.borderColor, RGBA(1, 0, 0.5, 1))
         let b = s.toolStyles[.blur]
-        XCTAssertEqual(b?.width, 0); XCTAssertEqual(b?.opacity, 0.1); XCTAssertEqual(b?.fontSize, 96); XCTAssertEqual(b?.strength, 100)
+        XCTAssertEqual(b?.width, 0); XCTAssertEqual(b?.opacity, 0.1); XCTAssertEqual(b?.fontSize, 96); XCTAssertEqual(b?.strength, 90)
         XCTAssertEqual(AppSettings.decode(s.encoded()), s, "sanitized settings round-trip")
     }
 
@@ -66,5 +66,35 @@ final class RedactionStrengthFloorTests: XCTestCase {
         XCTAssertEqual(s.toolStyles[.pixelate]?.strength, 8)
         XCTAssertEqual(s.toolStyles[.spotlight]?.strength, 2)
         XCTAssertEqual(ShapeStyle(strength: 3).sanitized(for: .blur).strength, 8)
+    }
+
+    // The toolbar offered width 1...40 and strength 2...90 while storage accepted 0...40 and 0...100.
+    // A value at either end of a control must now be stored as the control gave it.
+    func testEveryValueThatAControlOffersIsStoredUnchanged() {
+        typealias Limits = ShapeStyle.Limits
+        for kind in ShapeKind.allCases {
+            for strength in [Limits.strength(for: kind).lowerBound, Limits.strength(for: kind).upperBound] {
+                XCTAssertEqual(ShapeStyle(strength: strength).sanitized(for: kind).strength, strength, "\(kind) strength \(strength)")
+            }
+            for width in [Limits.width.lowerBound, Limits.width.upperBound] {
+                XCTAssertEqual(ShapeStyle(width: width).sanitized(for: kind).width, width, "\(kind) width \(width)")
+            }
+            for size in [Limits.fontSize.lowerBound, Limits.fontSize.upperBound] {
+                XCTAssertEqual(ShapeStyle(fontSize: size).sanitized(for: kind).fontSize, size, "\(kind) font size \(size)")
+            }
+            for opacity in [Limits.opacity.lowerBound, Limits.opacity.upperBound] {
+                XCTAssertEqual(ShapeStyle(opacity: opacity).sanitized(for: kind).opacity, opacity, "\(kind) opacity \(opacity)")
+            }
+            // The defaults are values that the app itself produces, and width 0 is one of them.
+            XCTAssertEqual(ShapeStyle.defaults(for: kind).sanitized(for: kind), ShapeStyle.defaults(for: kind), "\(kind) defaults")
+        }
+    }
+
+    func testAValueOutsideAControlIsHeldToItsRange() {
+        typealias Limits = ShapeStyle.Limits
+        XCTAssertEqual(ShapeStyle(strength: 1e9).sanitized(for: .spotlight).strength, Limits.strength.upperBound)
+        XCTAssertEqual(ShapeStyle(strength: -1).sanitized(for: .spotlight).strength, Limits.strength.lowerBound)
+        XCTAssertEqual(ShapeStyle(strength: 0).sanitized(for: .pixelate).strength, EffectMath.minStrength)
+        XCTAssertEqual(ShapeStyle(width: 1e9).sanitized().width, Limits.width.upperBound)
     }
 }

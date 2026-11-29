@@ -61,6 +61,8 @@ private struct Expectation: Decodable {
     let minimumDuration: Double
     let maximumDuration: Double
     let fps: Double
+    /// The longest time between two frames that an animated video may have.
+    let maximumFrameGap: Double
     let motion: Motion
     let staticWindow: StaticWindow?
 }
@@ -248,9 +250,9 @@ private func verifyVideo(_ url: URL, expected: Expectation) async throws -> [Str
               stageCounts[expected.stages[0]] == frames.count else {
             throw VerificationError("Static video lacks unchanged pixels or an ending frame through stop.")
         }
-    } else if maximumGap > 0.5 {
+    } else if maximumGap > expected.maximumFrameGap {
         throw VerificationError("Animated video frame timing lacks continuous coverage: "
-            + "maximumGapSeconds=\(maximumGap), gapStartSeconds=\(maximumGapStart), gapEndSeconds=\(maximumGapEnd), "
+            + "maximumGapSeconds=\(maximumGap), limitSeconds=\(expected.maximumFrameGap), gapStartSeconds=\(maximumGapStart), gapEndSeconds=\(maximumGapEnd), "
             + "frameCount=\(frames.count), durationSeconds=\(duration), firstTimeSeconds=\(firstTime), lastTimeSeconds=\(lastTime).")
     }
     let middle = frames.min { abs(($0["timeSeconds"] as! Double) - duration / 2)
@@ -278,7 +280,7 @@ private func verifyVideo(_ url: URL, expected: Expectation) async throws -> [Str
     if let proof = expected.staticWindow {
         result["staticWindowSeconds"] = proof.duration
         result["fixtureDrawCount"] = proof.before.draws
-        result["sparseFrameGapObserved"] = maximumGap > 0.5
+        result["sparseFrameGapObserved"] = maximumGap > expected.maximumFrameGap
         result["frameCoverageBasis"] = "Static fixture did not redraw through stop; decoded pixels and ending frame cover that interval. The capture framework may repeat unchanged frames."
     } else {
         result["estimatedMissingFrames"] = max(0, Int((duration * expected.fps).rounded()) - frames.count)
@@ -299,7 +301,7 @@ private struct Main {
             let url = URL(fileURLWithPath: CommandLine.arguments[1])
             let expected = try JSONDecoder().decode(Expectation.self,
                 from: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
-            guard expected.width > 0, expected.height > 0, expected.fps > 0,
+            guard expected.width > 0, expected.height > 0, expected.fps > 0, expected.maximumFrameGap > 0,
                   !expected.anchors.isEmpty, !expected.stages.isEmpty else {
                 throw VerificationError("Incomplete media expectation.")
             }

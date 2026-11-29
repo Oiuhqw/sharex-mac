@@ -5,7 +5,7 @@ Use this procedure after the source changes pass native validation and independe
 ## Validate the release branch
 
 1. Update the version and build in `project.yml`. Update README, INSTALL, the user guide, the product brief, the implementation plan, and the review index. Preserve historical reports.
-2. Push while workflows are disabled. Confirm that the remote branch contains the intended commit.
+2. Push while `macOS` and `DMG` are disabled. The `Checks` workflow runs on the push and must pass. Confirm that the remote branch contains the intended commit.
 3. Enable `macOS` and dispatch the full native suite at that branch. Replace `RELEASE_BRANCH` with the branch name.
 
    ```sh
@@ -22,7 +22,7 @@ Use this procedure after the source changes pass native validation and independe
 1. Set `TAG` to the version tag and `SOURCE` to the full merged commit SHA. The tag must be a lightweight tag at that exact source. Create it once, then create a draft release with prepared notes.
 
    ```sh
-   TAG=v0.1.6
+   TAG=v0.2.1
    SOURCE=FULL_MERGED_COMMIT_SHA
    gh api repos/Oiuhqw/sharex-mac/git/refs -f ref="refs/tags/$TAG" -f sha="$SOURCE"
    gh release create "$TAG" --repo Oiuhqw/sharex-mac --verify-tag --target "$SOURCE" --draft --title "ShareX for macOS ${TAG#v}" --notes-file release-notes.md

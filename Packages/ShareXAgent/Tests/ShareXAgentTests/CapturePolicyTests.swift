@@ -69,3 +69,17 @@ private let display = CaptureTarget(token: "display", kind: .display, name: "Tes
     #expect(session.artifacts[1].state == .completed)
     #expect(session.markers[0].outcome == .failed)
 }
+
+@Test func manifestKeepsTheLongestSourceGapAndAnEarlierManifestStillDecodes() throws {
+    var session = CaptureSession(source: display, selection: CaptureSelection(target: "display"), options: RecordingOptions())
+    #expect(session.longestSourceGapSeconds == nil)
+    session.longestSourceGapSeconds = 0.505
+    let stored = try JSONEncoder().encode(session)
+    #expect(try JSONDecoder().decode(CaptureSession.self, from: stored) == session)
+
+    var earlier = try JSONDecoder().decode([String: JSONValue].self, from: stored)
+    earlier["longestSourceGapSeconds"] = nil
+    let decoded = try JSONDecoder().decode(CaptureSession.self, from: JSONEncoder().encode(earlier))
+    #expect(decoded.longestSourceGapSeconds == nil)
+    #expect(decoded.id == session.id)
+}

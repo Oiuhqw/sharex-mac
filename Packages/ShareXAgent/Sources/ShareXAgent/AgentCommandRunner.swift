@@ -31,7 +31,7 @@ public enum AgentCommandRunner {
             let failure = error as? AgentFailure ?? AgentFailure(.internalError, error.localizedDescription)
             try? errors.write(contentsOf: Data((failure.message + "\n").utf8))
             if arguments != ["mcp"] {
-                try? output.write(contentsOf: JSONEncoder().encode(AgentResponse.failure(requestID, failure)) + Data([10]))
+                try? output.write(contentsOf: JSONEncoder().encode(AgentResponse.failure(requestID, failure, stored: false)) + Data([10]))
             }
             return AgentCLI.exitCode(for: failure)
         }
@@ -51,6 +51,6 @@ public enum AgentCommandRunner {
             if try available() { return }
             Thread.sleep(forTimeInterval: 0.1)
         } while ContinuousClock.now < deadline
-        throw AgentFailure(.startupTimeout, "ShareX did not become available. Open ShareX and check Settings > Agents.")
+        throw AgentFailure(.unavailable, "ShareX did not become available. Open ShareX and check Settings > Agents.")
     }
 }

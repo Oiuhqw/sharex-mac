@@ -1,5 +1,5 @@
 # Builds the shipped DMG. No Developer ID / notarization is available (no paid Apple account), so the app is
-# ad-hoc signed with the Hardened Runtime. Gatekeeper still rejects it on first open: see README "Installing".
+# ad-hoc signed with the Hardened Runtime. Gatekeeper still rejects it on first open: see README "Install the DMG".
 name: DMG
 on:
   workflow_dispatch:

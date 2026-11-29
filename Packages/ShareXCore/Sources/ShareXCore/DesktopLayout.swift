@@ -34,13 +34,14 @@ public struct DesktopLayout: Equatable, Sendable {
         Geometry.cocoaToDisplayTopLeft(display.frame, screenFrame: cocoaBounds)
     }
     public func participants(in crop: CGRect) -> [Display] {
-        displays.filter { let r = placement($0).intersection(crop); return !r.isNull && r.width > 0 && r.height > 0 }
+        displays.filter { Geometry.hasArea(placement($0).intersection(crop)) }
     }
     public func scale(for crop: CGRect) -> CGFloat? { participants(in: crop).map(\.scale).max() }
     public func selection(_ rect: CGRect) -> CGRect? {
         guard [rect.minX, rect.minY, rect.maxX, rect.maxY].allSatisfy(\.isFinite) else { return nil }
         let r = rect.intersection(bounds)
-        guard !r.isNull, r.width > 0, r.height > 0, scale(for: r) != nil else { return nil }
+        // A rect that lies in a gap between displays has no scale.
+        guard Geometry.hasArea(r), scale(for: r) != nil else { return nil }
         return r
     }
 }

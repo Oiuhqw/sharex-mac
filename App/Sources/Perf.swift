@@ -12,9 +12,4 @@ enum Perf {
         stamps["\(name)"] = now()
         signposter.emitEvent(name)
     }
-    static func interval<T>(_ name: StaticString, _ body: () throws -> T) rethrows -> T {
-        let st = signposter.beginInterval(name)
-        defer { signposter.endInterval(name, st) }
-        return try body()
-    }
 }

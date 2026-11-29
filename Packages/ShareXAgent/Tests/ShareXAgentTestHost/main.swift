@@ -56,6 +56,6 @@ if CommandLine.arguments.dropFirst().first == "--serve" {
 } else {
     let arguments = Array(CommandLine.arguments.dropFirst(CommandLine.arguments.dropFirst().first == "--agent" ? 2 : 1))
     exit(AgentCommandRunner.run(arguments, launch: {
-        throw AgentFailure(.startupTimeout, "The test service is not running.")
+        throw AgentFailure(.unavailable, "The test service is not running.")
     }, endpoint: endpoint))
 }

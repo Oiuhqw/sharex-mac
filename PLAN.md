@@ -1,6 +1,6 @@
 # ShareX for macOS implementation and verification
 
-Version 0.2.1, build 9 fixes defects in agent capture. It adds Delete Old Captures to Settings, uses underscores in MCP tool names, and moves the agent socket to the per-user temporary folder. Version 0.2.0 added local agent screenshots, silent MP4 recording, CLI and MCP control, durable capture sessions, and native setup controls. The older proposals in `plans/` are historical.
+Version 0.2.1, build 9 fixes defects in agent capture. It adds Delete Old Captures to Settings, uses underscores in MCP tool names, and moves the agent socket to the per-user temporary folder. Version 0.2.0 added local agent screenshots, silent MP4 recording, CLI and MCP control, durable capture sessions, and native setup controls.
 
 ## Implemented design
 
@@ -14,7 +14,7 @@ The capture path checks permission, applies the selected delay, freezes pixels, 
 
 `DesktopImageSource` retains native display tiles and their point placements. It does not allocate the desktop union. Export allocates the selected crop at the highest scale among displays with a positive-area intersection. Empty desktop gaps remain transparent. An untouched Retina display does not increase a 1x crop's scale.
 
-The toolbar stays at the safe top of each display. Direct tool icons, Style, Undo, Redo, Delete selected, Done, and Cancel remain available by mouse. All panels share annotations and undo. A drag across displays remains one gesture. A layout change during editing cancels the session once.
+The toolbar stays at the safe top of each display. Direct tool icons, Style, Undo, Redo, Delete selected, Done, and Cancel remain available by mouse. All panels share annotations and undo. A drag across displays remains one gesture. A layout change during editing cancels the session once. A display that is missing or that moves while the capture freezes the desktop does not stop the capture. The coordinator freezes again, at most three more times in less than one second, and then continues without a display that stayed unavailable.
 
 Last Region stores participant frames relative to an anchor display while retaining the original settings keys. It accepts common translation, backing-scale changes, and extra untouched displays. A missing, moved, or resized participant starts fresh Region selection. The coordinator revalidates after a countdown and against returned frozen geometry.
 
@@ -44,7 +44,7 @@ Other recording apps can capture the editor before redaction is complete. The ap
 
 ## Verification
 
-The [current verification report](.audit/capture-polish-verification.md) contains the diagnostic source and exact native results. The [performance assessment](.audit/performance-finalization.md) explains the measured CPU and RAM costs without claiming an unmeasured speedup. The `macOS` workflow runs script tests, the core suite, AddressSanitizer, baseline app E2E, shortcut recovery, two virtual-display layouts, Release checks, and memory ownership checks.
+The [0.1.6 verification report](reviews/capture-0.1.6/capture-polish-verification.md) contains the diagnostic source and exact native results of that version. The [performance assessment](reviews/capture-0.1.6/performance-finalization.md) explains the measured CPU and RAM costs without claiming an unmeasured speedup. The `Checks` workflow runs on every push on Linux: both package suites, the script tests, and the storage and capture service on stand-ins. The `macOS` workflow runs script tests, the core suite, AddressSanitizer, baseline app E2E, shortcut recovery, two virtual-display layouts, Release checks, and memory ownership checks.
 
 The virtual helper creates two 1280 by 800 logical displays at 1x and 2x. Horizontal and vertical layouts include negative origins. Frozen tiles use deterministic fixture pixels on real `NSScreen` geometry. Actual ScreenCaptureKit window images cross-check editor projection and effects. Clipboard and PNG checks inspect delivered images. Layout mutation checks cover Last Region during the countdown and after freezing.
 
@@ -62,12 +62,10 @@ The diagnostic package, final PR package, and merged-main package have separate 
 
 Packaging requires all mandatory native checks to pass. It verifies arm64 architecture, the app icon, Hardened Runtime signing, test-code exclusion, launch, and installation. Both hosted workflows return to disabled after the validation and release session.
 
-## Historical evidence and remaining checks
+## Remaining checks
 
-The source security audit at `e8f9596` covered 47 source units and reported no qualifying vulnerability. The subsequent reliability fixes received a separate source review. Those conclusions remain tied to their revisions. They do not constitute a complete security audit of 0.1.3.
+The package is ad-hoc signed with Hardened Runtime and is not notarized. Intel is outside current support and release gates.
 
-The 0.1.2 assessment and its Intel results are historical. Intel is outside current support and release gates. The full fuzz campaign remains incomplete. Deterministic property tests and AddressSanitizer results are reported at the scale that ran.
+The README states the limits of the evidence once: the [checks that need a physical Mac](README.md#check-on-physical-macs) and the [scope of the security audit and the property tests](README.md#build-and-verification).
 
-The package is ad-hoc signed with Hardened Runtime and is not notarized. Developer ID signing and notarization require the owner's Apple credentials.
-
-Physical mouse transitions, separate Spaces, physical display hot-plug, real mixed-density display capture, physical shortcuts, and interactive permission prompts remain hardware checks. Scrolling capture, video, GIF recording, OCR, uploads, and re-editing a prior capture remain outside this version's scope.
+Scrolling capture, audio, GIF recording, OCR, uploads, and re-editing a prior capture remain outside this version's scope.

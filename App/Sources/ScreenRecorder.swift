@@ -8,6 +8,8 @@ struct RecorderStatistics: Sendable {
     let droppedFrames: Int
     let startedAt: Date?
     let durationSeconds: Double
+    /// The longest time between two complete frames that ScreenCaptureKit delivered after the recording started.
+    let longestSourceGapSeconds: Double
 }
 
 struct RecordedVideo: Sendable {
@@ -122,6 +124,8 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
     private var startup: (@Sendable (Result<RecorderStatistics, Error>) -> Void)?
     private var completion: CheckedContinuation<RecorderStatistics, Error>?
     private var firstPTS: CMTime?
+    private var lastSourcePTS: CMTime?
+    private var longestSourceGap = 0.0
     private var firstUptime: Double?
     private var startedAt: Date?
     private var lastSample: CMSampleBuffer?
@@ -179,9 +183,15 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
               let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
               CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
         guard writer.status == .writing else { fail(writerFailure()); return }
-        guard input.isReadyForMoreMediaData else { dropped += 1; return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard pts.isValid, pts.isNumeric else { dropped += 1; return }
+        // Measured on every complete frame of the source, before the writer can refuse one. The manifest can then
+        // show that a gap in the video was a gap in the source, and that the recorder did not lose frames.
+        if firstPTS != nil, let last = lastSourcePTS {
+            longestSourceGap = max(longestSourceGap, CMTimeGetSeconds(CMTimeSubtract(pts, last)))
+        }
+        lastSourcePTS = pts
+        guard input.isReadyForMoreMediaData else { dropped += 1; return }
         if firstPTS == nil { writer.startSession(atSourceTime: pts) }
         guard input.append(sampleBuffer) else { fail(writerFailure()); return }
         accepted += 1; lastSample = sampleBuffer
@@ -219,7 +229,7 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
         } else {
             do {
                 let bytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-                let available = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+                let available = try CaptureSessions.availableBytes(at: url) ?? 0
                 if bytes >= options.maxBytes - min(options.maxBytes / 10, 16_777_216) { reason = "byte_limit" }
                 else if available < CaptureLimits().diskReserveBytes + 8_388_608 { reason = "disk_reserve" }
                 else { reason = nil }
@@ -261,6 +271,8 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
         let frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
         let endPTS = max(CMTimeAdd(firstPTS, CMTime(seconds: endingDuration ?? 0, preferredTimescale: 600)),
                          CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(lastSample), frameDuration))
+        // No source frame arrived between the last one and the stop, so that time is a gap of the source too.
+        longestSourceGap = max(longestSourceGap, CMTimeGetSeconds(CMTimeSubtract(endPTS, lastSourcePTS ?? firstPTS)))
         var timing = CMSampleTimingInfo(duration: frameDuration, presentationTimeStamp: endPTS, decodeTimeStamp: .invalid)
         var endingSample: CMSampleBuffer?
         guard CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: lastSample,
@@ -284,7 +296,8 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
 
     private func snapshot() -> RecorderStatistics {
         RecorderStatistics(acceptedFrames: accepted, droppedFrames: dropped, startedAt: startedAt,
-            durationSeconds: endingDuration ?? firstUptime.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0)
+            durationSeconds: endingDuration ?? firstUptime.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0,
+            longestSourceGapSeconds: longestSourceGap)
     }
     private func writerFailure() -> AgentFailure {
         AgentFailure(.recordingFailed, writer.error?.localizedDescription ?? "The video writer rejected the capture.")

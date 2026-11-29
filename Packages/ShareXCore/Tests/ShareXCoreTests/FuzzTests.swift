@@ -84,30 +84,30 @@ final class FuzzTests: XCTestCase {
         }
     }
 
-    func testMultiDisplayStitch() {
+    func testDesktopLayoutPlacesEveryDisplay() {
         var rng = SplitMix64(fuzzSeed &+ 2)
         for i in 0..<(10_000 * fuzzScale) {
             let n = Int.random(in: 1...6, using: &rng)
-            let frames = (0..<n).map { _ in
-                CGRect(x: rng.cg(-8000...8000).rounded(), y: rng.cg(-4000...4000).rounded(),
-                       width: rng.cg(640...6016).rounded(), height: rng.cg(480...3384).rounded())
+            let displays = (0..<n).map { index in
+                DesktopLayout.Display(id: UInt32(index + 1),
+                                      frame: CGRect(x: rng.cg(-8000...8000).rounded(), y: rng.cg(-4000...4000).rounded(),
+                                                    width: rng.cg(640...6016).rounded(), height: rng.cg(480...3384).rounded()),
+                                      scale: rng.scale())
             }
-            let scales = (0..<n).map { _ in rng.scale() }
-            let u = Geometry.union(frames)
-            for f in frames { XCTAssertTrue(u.covers(f), "case \(i)") }
-            guard let l = StitchLayout(frames: frames, scales: scales) else {
-                XCTAssertGreaterThan(max(u.width, u.height) * scales.max()!, 1e5, "case \(i): rejected only when too big"); counted += 1; continue
-            }
-            let canvas = CGRect(x: 0, y: 0, width: u.width, height: u.height)
-            XCTAssertEqual(l.scale, scales.max()!)
-            XCTAssertEqual(CGFloat(l.width), (u.width * l.scale).rounded())
-            for (f, p) in zip(frames, l.placements) {
-                XCTAssertEqual(p.size, f.size)
-                XCTAssertTrue(canvas.covers(p), "case \(i): \(p) outside \(canvas)")
+            guard let layout = DesktopLayout(displays: displays) else { XCTFail("case \(i): a valid desktop was rejected"); continue }
+            let u = layout.cocoaBounds
+            for d in displays {
+                XCTAssertTrue(u.covers(d.frame), "case \(i)")
+                let p = layout.placement(d)
+                XCTAssertEqual(p.size, d.frame.size)
+                XCTAssertTrue(layout.bounds.covers(p), "case \(i): \(p) outside \(layout.bounds)")
                 // Relative position is preserved (y flips).
-                XCTAssertEqual(p.minX - f.minX, -u.minX, accuracy: 1e-6)
-                XCTAssertEqual(p.maxY + f.minY, u.maxY, accuracy: 1e-6)
+                XCTAssertEqual(p.minX - d.frame.minX, -u.minX, accuracy: 1e-6)
+                XCTAssertEqual(p.maxY + d.frame.minY, u.maxY, accuracy: 1e-6)
+                // A crop inside one display takes that display into account, so its scale is at least that scale.
+                XCTAssertGreaterThanOrEqual(layout.scale(for: p.insetBy(dx: 1, dy: 1)) ?? 0, d.scale, "case \(i)")
             }
+            XCTAssertEqual(layout.scale(for: layout.bounds), displays.map(\.scale).max(), "case \(i)")
             counted += 1
         }
     }
@@ -118,11 +118,6 @@ final class FuzzTests: XCTestCase {
             let s = Double.random(in: -100...1000, using: &rng), sc = rng.scale()
             XCTAssertGreaterThanOrEqual(EffectMath.blurSigma(strength: s, scale: sc), 8, "case \(i)")
             XCTAssertGreaterThanOrEqual(EffectMath.pixelateBlock(strength: s, scale: sc), 8, "case \(i)")
-            let start = Int.random(in: -5000...5000, using: &rng), count = Int.random(in: 1...3000, using: &rng)
-            let block = Int(EffectMath.pixelateBlock(strength: Double.random(in: 0...60, using: &rng), scale: sc))
-            let b = EffectMath.blockStarts(origin: start, start: start, count: count, block: block)
-            XCTAssertEqual(b.first, start, "case \(i): grid anchored at the region edge")
-            XCTAssertEqual(b.count, (count + block - 1) / block)
             counted += 1
         }
     }
@@ -271,7 +266,7 @@ final class FuzzTests: XCTestCase {
             for c in [o.borderColor.r, o.borderColor.g, o.borderColor.b, o.borderColor.a, st.color.r, st.opacity] {
                 XCTAssertTrue((0...1).contains(c), "case \(i): \(c)")
             }
-            XCTAssertTrue((0...40).contains(st.width) && (8...96).contains(st.fontSize) && (0...100).contains(st.strength), "case \(i)")
+            XCTAssertTrue((0...40).contains(st.width) && (8...96).contains(st.fontSize) && (2...90).contains(st.strength), "case \(i)")
             XCTAssertEqual(o.sanitized(), o); XCTAssertEqual(st.sanitized(), st)
             XCTAssertEqual(AppSettings.decode(d.encoded()), d, "case \(i)")
             // Decorating with the stored width is now always representable in pixels.

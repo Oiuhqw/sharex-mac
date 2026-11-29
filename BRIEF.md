@@ -32,14 +32,12 @@ Uploads, audio, GIF recording, OCR, scrolling capture, and reopening a previous 
 
 The development host uses native Windows tools without WSL. Apple Silicon `macos-15` runners provide native builds, automated app checks, screenshots, clipboard and file checks, and Release measurements. Architecture assertions reject Intel and universal app binaries.
 
-The [current verification report](.audit/capture-polish-verification.md) records the diagnostic source, native results, and capture improvements. The [performance assessment](.audit/performance-finalization.md) records measured CPU, RAM, and remaining profiling work. Automated display checks use deterministic frozen tiles on real 1x and 2x `NSScreen` geometry. ScreenCaptureKit captures actual editor windows to check visible content. These checks cover both horizontal and vertical layouts with negative origins.
+The [0.1.6 verification report](reviews/capture-0.1.6/capture-polish-verification.md) records the diagnostic source, native results, and capture improvements of that version. The [performance assessment](reviews/capture-0.1.6/performance-finalization.md) records measured CPU, RAM, and remaining profiling work. Automated display checks use deterministic frozen tiles on real 1x and 2x `NSScreen` geometry. ScreenCaptureKit captures actual editor windows to check visible content. These checks cover both horizontal and vertical layouts with negative origins.
 
 Native E2E and independent source review must pass before merge. Confirmed findings require fixes and repeat checks. Documentation belongs in the final reviewed head. The PR records that head's independent native run. The [release](https://github.com/Oiuhqw/sharex-mac/releases/tag/v0.2.1) identifies the merged-main package and its checksum. The [agent validation report](docs/AGENT-CAPTURE-VALIDATION.md) records media, setup, and actual-client checks with their limits.
 
-The package is ad-hoc signed with Hardened Runtime and is not notarized. Developer ID signing and notarization require the owner's Apple credentials.
+The package is ad-hoc signed with Hardened Runtime and is not notarized. Blur and pixelation do not guarantee that sensitive content is unrecoverable. An opaque filled rectangle provides complete coverage in the exported image.
 
-Physical mouse transitions, separate Spaces, physical hot-plug, real mixed-density display capture, physical shortcuts, and interactive permission prompts remain hardware checks. Blur and pixelation do not guarantee that sensitive content is unrecoverable. An opaque filled rectangle provides complete coverage in the exported image.
-
-The earlier 47-unit security audit covers its recorded revision, `e8f9596`. It does not certify the complete 0.2.0 patch. The full fuzz campaign remains incomplete. Current deterministic property tests and AddressSanitizer checks retain their actual scale and revision in the assessment.
+The README states the limits of the evidence once: the [checks that need a physical Mac](README.md#check-on-physical-macs) and the [scope of the security audit and the property tests](README.md#build-and-verification).
 
 See [README.md](README.md) for the package and [PLAN.md](PLAN.md) for the design and verification requirements.

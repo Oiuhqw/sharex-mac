@@ -69,6 +69,9 @@ public enum Geometry {
         return r
     }
 
+    /// The rect covers an area. The intersection of two rects that only touch at an edge or a corner does not.
+    public static func hasArea(_ r: CGRect) -> Bool { !r.isNull && r.width > 0 && r.height > 0 }
+
     /// Bounding box of all frames (the virtual desktop).
     public static func union(_ frames: [CGRect]) -> CGRect {
         frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }
@@ -222,28 +225,6 @@ public struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible 
     public func flippedY(height: Int) -> PixelRect { PixelRect(x: x, y: height - maxY, w: w, h: h) }
 }
 
-/// Where each display goes when several are stitched into one image (Fullscreen on many displays).
-/// Every display sits at its global position; the canvas uses the highest scale so Retina detail survives.
-public struct StitchLayout: Equatable, Sendable {
-    /// Pixels per point of the canvas.
-    public let scale: CGFloat
-    public let width: Int, height: Int
-    /// Each display's rect on the canvas, in canvas points, y-down, parallel to the input.
-    public let placements: [CGRect]
-
-    /// `frames` are Cocoa global frames; `scales` their backing scales. Nil for no displays or an empty desktop.
-    public init?(frames: [CGRect], scales: [CGFloat]) {
-        guard !frames.isEmpty, frames.count == scales.count else { return nil }
-        let u = Geometry.union(frames)
-        let s = scales.max() ?? 1
-        guard s > 0, s.isFinite, u.width.isFinite, u.height.isFinite else { return nil }
-        let w = (u.width * s).rounded(), h = (u.height * s).rounded()
-        guard w >= 1, h >= 1, w < 1e6, h < 1e6 else { return nil }
-        scale = s; width = Int(w); height = Int(h)
-        placements = frames.map { Geometry.cocoaToDisplayTopLeft($0, screenFrame: u) }
-    }
-}
-
 /// The numbers behind blur and pixelate. The pixels themselves are made by CoreImage in the app;
 /// these are the parts that decide how strong the redaction is and where the grid sits.
 public enum EffectMath {
@@ -252,14 +233,12 @@ public enum EffectMath {
 
     /// Gaussian sigma in pixels. Three box passes of radius r approximate σ = r; strength is floored at
     /// `minStrength` points so even the weakest setting does not leave small text readable.
-    public static func blurSigma(strength: Double, scale: CGFloat) -> Double {
-        let sc = Double(scale).isFinite && scale > 0 ? Double(scale) : 1
-        let v = max(minStrength, strength) * sc
-        return v.isFinite ? max(minStrength, v) : minStrength
-    }
+    public static func blurSigma(strength: Double, scale: CGFloat) -> Double { flooredPixels(strength: strength, scale: scale) }
 
     /// Pixelate block size in pixels; floored at `minStrength` points like blur.
-    public static func pixelateBlock(strength: Double, scale: CGFloat) -> Double {
+    public static func pixelateBlock(strength: Double, scale: CGFloat) -> Double { flooredPixels(strength: strength, scale: scale) }
+
+    private static func flooredPixels(strength: Double, scale: CGFloat) -> Double {
         let sc = Double(scale).isFinite && scale > 0 ? Double(scale) : 1
         let v = max(minStrength, strength) * sc
         return v.isFinite ? max(minStrength, v) : minStrength
@@ -268,14 +247,4 @@ public enum EffectMath {
     /// CIPixellate centre for a region given in y-up pixels. Blocks are laid out from this point, so using
     /// the region's top-left corner makes the first block start exactly at the region's top-left, as in ShareX.
     public static func pixelateCenter(yUp r: PixelRect) -> CGPoint { CGPoint(x: r.x, y: r.maxY) }
-
-    /// Block index ranges a pixelate grid anchored at `origin` with `block` size produces along one axis
-    /// for `count` pixels starting at `start`. Used to prove the grid never straddles the region edge.
-    public static func blockStarts(origin: Int, start: Int, count: Int, block: Int) -> [Int] {
-        guard block > 0, count > 0 else { return [] }
-        var out: [Int] = []
-        var b = origin + Int((Double(start - origin) / Double(block)).rounded(.down)) * block
-        while b < start + count { out.append(max(b, start)); b += block }
-        return out
-    }
 }

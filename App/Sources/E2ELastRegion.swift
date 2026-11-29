@@ -7,9 +7,7 @@ enum E2ELastRegion {
     private static let crop = CGRect(x: 137, y: 113, width: 96, height: 64)
 
     private static func layout() -> DesktopLayout? {
-        DesktopLayout(displays: NSScreen.screens.map {
-            .init(id: ScreenCapture.displayID(of: $0), frame: $0.frame, scale: $0.backingScaleFactor)
-        })
+        DesktopLayout(displays: ScreenCapture.currentDisplays())
     }
 
     private static func expected(on screen: NSScreen) -> E2E.Bitmap? {

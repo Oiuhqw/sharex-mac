@@ -187,8 +187,11 @@ final class EditorView: NSView {
     }
     private func setMagnifier(_ mouse: CGPoint, state: inout ChromeView.State) {
         guard showMagnifier else { return }
-        let scale = renderer.scale, pixels = ChromeView.source(mouse, scale: scale)
-        guard !renderer.sourceIsProtected(pixels) else { return }
+        // The loupe shows the pixels of the display under the pointer. On a desktop with mixed scales, the renderer
+        // uses the highest scale, which would split each pixel of a lower-scale display and double its coordinates.
+        let scale = renderer.source.tiles.first(where: { $0.rect.contains(mouse) })?.scale ?? renderer.scale
+        let pixels = ChromeView.source(mouse, scale: scale), toRenderer = renderer.scale / scale
+        guard !renderer.sourceIsProtected(pixels.applying(CGAffineTransform(scaleX: toRenderer, y: toRenderer))) else { return }
         if renderer.source.tiles.count == 1 {
             chrome.setMagnifierSource(renderer.source.tiles[0].image)
         } else {

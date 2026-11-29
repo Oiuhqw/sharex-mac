@@ -44,8 +44,57 @@ import Testing
 }
 
 @Test func responsePreservesActionableFailure() throws {
-    let response = AgentResponse.failure(UUID(), AgentFailure(.permissionDenied, "Grant Screen Recording permission in Settings."))
+    let response = AgentResponse.failure(UUID(), AgentFailure(.permissionDenied, "Grant Screen Recording permission in Settings."), stored: false)
     #expect(try JSONDecoder().decode(AgentResponse.self, from: JSONEncoder().encode(response)) == response)
     #expect(response.result == nil)
     #expect(!response.ok)
+}
+
+@Test func failureStatesWhichRequestIDToUseNext() throws {
+    let id = UUID()
+    // The same cause gives different advice. Only the request store decides it.
+    let refused = AgentResponse.failure(id, AgentFailure(.permissionDenied, "Refused before capture."), stored: false)
+    let recorded = AgentResponse.failure(id, AgentFailure(.permissionDenied, "Revoked during capture."), stored: true)
+    #expect(refused.retry == .sameRequestID)
+    #expect(recorded.retry == .newRequestID)
+    // A request ID that belongs to other content is finished, although this failure is not stored.
+    #expect(AgentResponse.failure(id, AgentFailure(.requestConflict, "Other content."), stored: false).retry == .newRequestID)
+    #expect(AgentResponse.success(id, .null).retry == nil)
+
+    let wire = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(refused))
+    #expect(wire["retry"] == .string("same_request_id"))
+    #expect(try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(AgentResponse.success(id, .null)))["retry"] == nil)
+}
+
+@Test func storedFailureFromAnEarlierVersionGainsAdviceOnReplay() throws {
+    let id = UUID()
+    let earlier = #"{"version":1,"id":"\#(id.uuidString)","ok":false,"error":{"code":"capture_failed","message":"The screenshot failed."}}"#
+    let stored = try JSONDecoder().decode(AgentResponse.self, from: Data(earlier.utf8))
+    #expect(stored.retry == nil)
+    #expect(stored.replayed.retry == .newRequestID)
+    #expect(stored.replayed.error == stored.error)
+    let success = AgentResponse.success(id, .object(["state": .string("completed")]))
+    #expect(success.replayed == success)
+}
+
+@Test func errorCodesKeepTheirWireNames() {
+    // Clients and the guide match on these strings, so a rename is a protocol change.
+    let codes: [AgentErrorCode] = [.interrupted, .startupTimeout, .unavailable, .connectionLost, .timeout]
+    #expect(codes.map(\.rawValue) == ["interrupted", "startup_timeout", "unavailable", "connection_lost", "timeout"])
+}
+
+@Test func replyWithAnErrorCodeFromANewerAppStillDecodes() throws {
+    let id = UUID()
+    let newer = #"{"version":1,"id":"\#(id.uuidString)","ok":false,"retry":"same_request_id","#
+        + #""error":{"code":"quota_exceeded","message":"The daily capture quota is used."}}"#
+    let response = try JSONDecoder().decode(AgentResponse.self, from: Data(newer.utf8))
+    #expect(response.error?.code == .internalError)
+    #expect(response.error?.message == "The daily capture quota is used.")
+    #expect(response.retry == .sameRequestID)
+    // A known code is not changed.
+    let known = try JSONDecoder().decode(AgentFailure.self, from: Data(#"{"code":"connection_lost","message":"Closed."}"#.utf8))
+    #expect(known.code == .connectionLost)
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(AgentFailure.self, from: Data(#"{"code":7,"message":"Not a string."}"#.utf8))
+    }
 }

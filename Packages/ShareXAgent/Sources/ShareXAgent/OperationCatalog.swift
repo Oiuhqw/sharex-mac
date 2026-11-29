@@ -26,6 +26,7 @@ public enum OperationCatalog {
     ]
     private static let sessionProperties = ["sessionID": string("Session UUID returned by screenshot or recording_start.")]
 
+    private static let limits = CaptureLimits()
     public static let definitions: [OperationDefinition] = AgentOperation.allCases.map { operation in
         let description: String
         var properties: [String: JSONValue] = [:]
@@ -43,8 +44,8 @@ public enum OperationCatalog {
         case .recordingStart:
             description = "Start silent H.264 MP4 recording. Returns after the writer accepts the first complete frame."
             properties = selectionProperties.merging([
-                "fps": number(1, 60, integer: true), "maxDurationSeconds": number(1, 7200),
-                "maxBytes": number(1_048_576, 2_147_483_648, integer: true)
+                "fps": number(1, 60, integer: true), "maxDurationSeconds": number(1, Double(limits.maxDurationSeconds)),
+                "maxBytes": number(1_048_576, Double(limits.maxRecordingBytes), integer: true)
             ]) { first, _ in first }; required = ["target"]
         case .recordingStatus:
             description = "Read recording state, accepted and dropped frames, artifacts, and failure details."
@@ -74,8 +75,8 @@ public enum OperationCatalog {
 
     public static func validate(_ request: AgentRequest) throws -> AgentCommand {
         guard request.version == 1 else { throw AgentFailure(.unsupportedVersion, "Use protocol version 1.") }
-        guard try request.canonicalData().count <= CaptureLimits().maxRequestBytes else {
-            throw AgentFailure(.invalidRequest, "The request exceeds 65536 bytes.")
+        guard try request.canonicalData().count <= limits.maxRequestBytes else {
+            throw AgentFailure(.invalidRequest, "The request exceeds \(limits.maxRequestBytes) bytes.")
         }
         try validateValue(.object(request.arguments), schema: definition(for: request.operation).inputSchema, path: "arguments")
         let args = request.arguments
@@ -105,8 +106,10 @@ public enum OperationCatalog {
         case .targetsList: return .targetsList
         case .screenshot: return .screenshot(try selection(), sessionID: args["sessionID"] == nil ? nil : try sessionID())
         case .recordingStart:
-            return .recordingStart(try selection(), RecordingOptions(fps: Int(numeric("fps", default: 30)),
-                maxDurationSeconds: numeric("maxDurationSeconds", default: 1800), maxBytes: Int64(numeric("maxBytes", default: 2_147_483_648))))
+            let defaults = RecordingOptions()
+            return .recordingStart(try selection(), RecordingOptions(fps: Int(numeric("fps", default: Double(defaults.fps))),
+                maxDurationSeconds: numeric("maxDurationSeconds", default: defaults.maxDurationSeconds),
+                maxBytes: Int64(numeric("maxBytes", default: Double(defaults.maxBytes)))))
         case .recordingStatus: return .recordingStatus(try sessionID())
         case .recordingStop: return .recordingStop(try sessionID())
         case .sessionMark:

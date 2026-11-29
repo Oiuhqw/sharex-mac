@@ -34,55 +34,15 @@ final class CaptureCoordinator {
         // Esc (or a click on the timer) during the delay cancels the capture.
         guard await Countdown.run(seconds: o.delaySeconds) else { return }
 
-        let layout = DesktopLayout(displays: NSScreen.screens.map {
-            .init(id: ScreenCapture.displayID(of: $0), frame: $0.frame, scale: $0.backingScaleFactor)
-        })
-        let savedRegion = settings.value.lastRegion
-        let last = layout.flatMap { savedRegion?.resolve(layout: $0) }
-        var style: CaptureStyle = req.style == .lastRegion && last == nil ? .region : req.style
-
-        let mouse = NSEvent.mouseLocation
-        guard let underMouse = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? NSScreen.screens.first
-        else { throw CaptureError.noDisplays }
-        let full = { (s: NSScreen) in OverlayController.Preset(displayID: ScreenCapture.displayID(of: s),
-                                                               rect: CGRect(origin: .zero, size: s.frame.size)) }
-        var targets = NSScreen.screens
-        var preset: OverlayController.Preset?
-
-        switch style {
-        case .activeWindow:
+        if req.style == .activeWindow {
             // Captured live and on its own, so overlapping windows and the overlay never get in the picture.
             guard let w = ScreenCapture.activeWindow() else { NSSound.beep(); return }
             try await editOrDeliver(window: w, settings: settings.value)
             return
-        case .activeMonitor:
-            targets = [underMouse]; preset = full(underMouse)
-        case .lastRegion:
-            guard let last, let layout else { return }
-            let ids = Set(layout.participants(in: last).map(\.id))
-            targets = targets.filter { ids.contains(ScreenCapture.displayID(of: $0)) }
-        case .fullscreen where NSScreen.screens.count == 1:
-            preset = full(underMouse)
-        default: break
         }
-
-        var frozen: [FrozenScreen]
-        do { frozen = try await ScreenCapture.freeze(targets, showCursor: o.showCursor) }
-        catch CaptureError.noDisplays where style == .lastRegion { frozen = [] }
-
-        if style == .lastRegion {
-            if matchesCurrentLayout(frozen), let map = DesktopImageSource(frozen: frozen)?.layout,
-               let crop = savedRegion?.resolve(layout: map) {
-                preset = OverlayController.Preset(displayID: 0, rect: crop, desktop: true)
-            } else {
-                style = .region
-                frozen = try await ScreenCapture.freeze(NSScreen.screens, showCursor: o.showCursor)
-            }
-        }
-
-        guard matchesCurrentLayout(frozen) else {
-            throw CaptureError.captureFailed("The display layout changed. Start a new capture.")
-        }
+        let capture = try await freezeDisplays(for: req.style, showCursor: o.showCursor)
+        let style = capture.style, frozen = capture.frozen
+        var preset = capture.preset
         guard let source = DesktopImageSource(frozen: frozen) else { throw CaptureError.imageTooLarge }
         if style == .fullscreen { preset = OverlayController.Preset(displayID: 0, rect: source.bounds, desktop: true) }
         if let preset, !o.openEditor {
@@ -126,12 +86,96 @@ final class CaptureCoordinator {
         })
     }
 
-    private func matchesCurrentLayout(_ frozen: [FrozenScreen]) -> Bool {
-        let screens = NSScreen.screens
-        return !frozen.isEmpty && frozen.allSatisfy { tile in
-            screens.contains { ScreenCapture.displayID(of: $0) == tile.displayID
-                && $0.frame == tile.frame && $0.backingScaleFactor == tile.scale }
+    private struct DisplayCapture {
+        let style: CaptureStyle
+        let preset: OverlayController.Preset?
+        let frozen: [FrozenScreen]
+        /// The displays of the desktop that have no tile. Nil when the style selects its own displays.
+        let missing: Set<CGDirectDisplayID>?
+    }
+
+    /// The pauses between the tries of one capture. Together they stay below one second.
+    private static let settlePauses: [Duration] = [.milliseconds(150), .milliseconds(300), .milliseconds(450)]
+    /// The displays that had no tile after every try of the last capture. The next capture does not wait for them.
+    private var unavailableDisplays: Set<CGDirectDisplayID> = []
+
+    /// When a display connects, disconnects or changes mode, AppKit and ScreenCaptureKit disagree for a short time.
+    /// A capture that meets this state runs again on the settled layout, so the user sees no error for it.
+    /// After the last try, the capture continues without a display that stayed unavailable.
+    private func freezeDisplays(for requested: CaptureStyle, showCursor: Bool) async throws -> DisplayCapture {
+        for pause in Self.settlePauses {
+            do {
+                let capture = try await freezeOnce(for: requested, showCursor: showCursor)
+                guard let missing = capture.missing else { return capture }
+                if missing.isSubset(of: unavailableDisplays) {
+                    unavailableDisplays = missing
+                    return capture
+                }
+            } catch CaptureError.layoutChanged {} catch CaptureError.noDisplays {}
+            try await Task.sleep(for: pause)
         }
+        let capture = try await freezeOnce(for: requested, showCursor: showCursor)
+        if let missing = capture.missing {
+            if !missing.isEmpty {
+                Log.capture.error("\(missing.count) display(s) stayed unavailable for capture; the capture continues without them")
+            }
+            unavailableDisplays = missing
+        }
+        return capture
+    }
+
+    private func freezeOnce(for requested: CaptureStyle, showCursor: Bool) async throws -> DisplayCapture {
+        let screens = NSScreen.screens
+        let layout = DesktopLayout(displays: ScreenCapture.currentDisplays())
+        let savedRegion = settings.value.lastRegion
+        let last = layout.flatMap { savedRegion?.resolve(layout: $0) }
+        var style: CaptureStyle = requested == .lastRegion && last == nil ? .region : requested
+        var targets = screens
+        var preset: OverlayController.Preset?
+
+        switch style {
+        case .activeMonitor:
+            let mouse = NSEvent.mouseLocation
+            guard let underMouse = screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main ?? screens.first
+            else { throw CaptureError.noDisplays }
+            targets = [underMouse]
+            preset = OverlayController.Preset(displayID: ScreenCapture.displayID(of: underMouse),
+                                              rect: CGRect(origin: .zero, size: underMouse.frame.size))
+        case .lastRegion:
+            if let last, let layout {
+                let ids = Set(layout.participants(in: last).map(\.id))
+                targets = screens.filter { ids.contains(ScreenCapture.displayID(of: $0)) }
+            }
+        default: break
+        }
+
+        var frozen: [FrozenScreen]
+        do { frozen = try await ScreenCapture.freeze(targets, showCursor: showCursor) }
+        catch CaptureError.noDisplays where style == .lastRegion { frozen = [] }
+
+        if style == .lastRegion {
+            if matchesCurrentLayout(frozen), let map = DesktopImageSource(frozen: frozen)?.layout,
+               let crop = savedRegion?.resolve(layout: map) {
+                preset = OverlayController.Preset(displayID: 0, rect: crop, desktop: true)
+            } else {
+                style = .region
+                frozen = try await ScreenCapture.freeze(NSScreen.screens, showCursor: showCursor)
+            }
+        }
+
+        guard matchesCurrentLayout(frozen) else { throw CaptureError.layoutChanged }
+        // Active Monitor and a resolved Last Region cover the displays that they selected, and those have tiles here.
+        // Every other style covers the full desktop.
+        let coversSelection = style == .activeMonitor || style == .lastRegion
+        let desktop = Set(ScreenCapture.currentDisplays().map(\.id))
+        let missing: Set<CGDirectDisplayID>? = coversSelection ? nil : desktop.subtracting(frozen.map(\.displayID))
+        return DisplayCapture(style: style, preset: preset, frozen: frozen, missing: missing)
+    }
+
+    /// Every tile belongs to a current display that still has the geometry of the capture.
+    private func matchesCurrentLayout(_ frozen: [FrozenScreen]) -> Bool {
+        let current = ScreenCapture.currentDisplays()
+        return !frozen.isEmpty && frozen.allSatisfy { current.contains(.init(id: $0.displayID, frame: $0.frame, scale: $0.scale)) }
     }
 
     /// A window captured live with transparent corners; border and shadow are drawn around it like any capture.
@@ -184,16 +228,10 @@ final class CaptureCoordinator {
         }
         switch error {
         case CaptureError.noPermission: Permissions.showDeniedAlert()
-        case CaptureError.windowGone, CaptureError.imageTooLarge, CaptureError.captureFailed:
+        case CaptureError.windowGone, CaptureError.imageTooLarge, CaptureError.layoutChanged, CaptureError.captureFailed:
             // Not a fault, but silent beeps leave the user guessing.
             NSApp.activate()
-            #if SHAREX_E2E
-            if E2E.suppressAlerts { E2E.alertsShown += 1; break }   // E2E seam: no modal on a headless runner
-            #endif
-            let a = NSAlert()
-            a.messageText = "Screenshot could not be prepared"
-            a.informativeText = error.localizedDescription
-            a.runModal()
+            CaptureAlert.show(error.localizedDescription)
         default: NSSound.beep(); Log.capture.error("capture failed: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -210,11 +248,7 @@ final class CaptureCoordinator {
         guard let encoded else {
             let previous = NSWorkspace.shared.frontmostApplication
             NSApp.activate()
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Screenshot could not be prepared"
-            alert.informativeText = "No image was copied or saved. Try a smaller capture or close other apps to free memory."
-            alert.runModal()
+            CaptureAlert.show(CaptureAlert.noOutput)
             if NSWorkspace.shared.frontmostApplication == .current { Focus.restore(previous) }
             return
         }
@@ -225,6 +259,21 @@ final class CaptureCoordinator {
     }
 
 
+}
+
+/// The one alert for a capture that produced no image.
+@MainActor enum CaptureAlert {
+    static let noOutput = "No image was copied or saved. Try a smaller capture or close other apps to free memory."
+    static func show(_ detail: String) {
+        #if SHAREX_E2E
+        if E2E.suppressAlerts { E2E.alertsShown += 1; return }   // E2E seam: no modal on a headless runner
+        #endif
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Screenshot could not be prepared"
+        alert.informativeText = detail
+        alert.runModal()
+    }
 }
 
 /// Hand focus back to the app the user was in. If it is gone, terminated, or refuses activation, hide ShareX

@@ -81,22 +81,6 @@ final class RegressionTests: XCTestCase {
         // y-up region 30..<70 (x), 10..<50 (y). Top-left in y-up is (minX, maxY).
         let r = PixelRect(x: 30, y: 10, w: 40, h: 40)
         XCTAssertEqual(EffectMath.pixelateCenter(yUp: r), CGPoint(x: 30, y: 50))
-        // With the grid anchored at the region edge, the first block starts exactly at it and none straddles it.
-        XCTAssertEqual(EffectMath.blockStarts(origin: 30, start: 30, count: 40, block: 16), [30, 46, 62])
-        // A grid anchored elsewhere would cut a partial block at the edge.
-        XCTAssertEqual(EffectMath.blockStarts(origin: 0, start: 30, count: 40, block: 16).first, 30)
-        XCTAssertEqual(EffectMath.blockStarts(origin: 0, start: 30, count: 40, block: 16).dropFirst().first, 32)
-    }
-
-    func testStitchUsesMaxScaleAndGlobalPositions() {
-        // Primary 1440×900 @2x, secondary 1920×1080 @1x to the left and lower.
-        let l = StitchLayout(frames: [CGRect(x: 0, y: 0, width: 1440, height: 900), CGRect(x: -1920, y: -180, width: 1920, height: 1080)],
-                             scales: [2, 1])!
-        XCTAssertEqual(l.scale, 2)
-        XCTAssertEqual(l.width, 3360 * 2); XCTAssertEqual(l.height, 1080 * 2)
-        XCTAssertEqual(l.placements[0], CGRect(x: 1920, y: 0, width: 1440, height: 900))
-        XCTAssertEqual(l.placements[1], CGRect(x: 0, y: 0, width: 1920, height: 1080))
-        XCTAssertNil(StitchLayout(frames: [], scales: []))
     }
 }
 

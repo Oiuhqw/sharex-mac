@@ -33,19 +33,37 @@ class ResponseTests(unittest.TestCase):
             DRIVER.decode_response(self.response, str(uuid.uuid4()))
 
     def test_does_not_accept_an_expected_error_as_capture_success(self):
-        response = {"version": 1, "id": self.request_id, "ok": False,
+        response = {"version": 1, "id": self.request_id, "ok": False, "retry": "same_request_id",
                     "error": {"code": "permission_denied", "message": "Grant Screen Recording permission."}}
         with self.assertRaisesRegex(DRIVER.Failure, "Agent operation failed"):
             DRIVER.decode_response(response)
         self.assertEqual(DRIVER.decode_response(response, error="permission_denied")["code"], "permission_denied")
 
     def test_rejects_wrong_error_and_missing_message(self):
-        response = {"version": 1, "id": self.request_id, "ok": False,
+        response = {"version": 1, "id": self.request_id, "ok": False, "retry": "same_request_id",
                     "error": {"code": "busy", "message": ""}}
         with self.assertRaisesRegex(DRIVER.Failure, "Expected permission_denied"):
             DRIVER.decode_response(response, error="permission_denied")
         with self.assertRaisesRegex(DRIVER.Failure, "actionable message"):
             DRIVER.decode_response(response, error="busy")
+
+    def test_failure_must_state_which_request_id_to_use_next(self):
+        def failure(code, retry=None):
+            response = {"version": 1, "id": self.request_id, "ok": False, "error": {"code": code, "message": "Cause."}}
+            return {**response, "retry": retry} if retry else response
+        for retry in (None, "later"):
+            with self.assertRaisesRegex(DRIVER.Failure, "which request ID to use next"):
+                DRIVER.decode_response(failure("capture_failed", retry), error="capture_failed")
+        # The store decides the advice for a capture failure, so both values are valid.
+        for retry in ("same_request_id", "new_request_id"):
+            self.assertEqual(DRIVER.decode_response(failure("capture_failed", retry), error="capture_failed")["code"], "capture_failed")
+        # A refusal never finishes its request ID, and a conflicting request ID is always finished.
+        with self.assertRaisesRegex(DRIVER.Failure, "busy must advise same_request_id"):
+            DRIVER.decode_response(failure("busy", "new_request_id"), error="busy")
+        with self.assertRaisesRegex(DRIVER.Failure, "request_conflict must advise new_request_id"):
+            DRIVER.decode_response(failure("request_conflict", "same_request_id"), error="request_conflict")
+        with self.assertRaisesRegex(DRIVER.Failure, "successful response carries retry advice"):
+            DRIVER.decode_response({**self.response, "retry": "same_request_id"}, self.request_id)
 
 
 def png_header(width, height):
@@ -239,6 +257,21 @@ class StaticWindowTests(FixtureGeometry):
         result = self.expectation("window", "recording")
         self.assertEqual(result["motion"], "animated")
         self.assertNotIn("staticWindow", result)
+        self.assertEqual(result["maximumFrameGap"], 0.5)
+
+    def test_a_continuous_source_keeps_the_fixed_frame_gap_limit(self):
+        for source_gap in (0, 1 / 15, 0.30, 0.40):
+            self.assertEqual(DRIVER.frame_gap_limit(source_gap, 15), 0.5)
+
+    def test_a_video_may_not_have_a_longer_gap_than_its_stalled_source(self):
+        # The source delivered no frame for 505 ms. A video with that gap kept every frame.
+        limit = DRIVER.frame_gap_limit(0.505, 15)
+        self.assertAlmostEqual(limit, 0.605)
+        self.assertGreater(limit, 0.505)
+        # A video with a much longer gap than its source lost frames, so the limit stays near the source.
+        self.assertLess(limit, 0.505 + 2 / 15)
+        result = DRIVER.media_expectation(self.fixture, self.target, "window", "recording", [0], frame_gap=limit)
+        self.assertAlmostEqual(result["maximumFrameGap"], 0.605)
 
     def test_changed_draws_tick_stage_or_identity_cannot_unlock_sparse_validation(self):
         for field in ("draws", "tick", "stage", "pid", "windowID"):

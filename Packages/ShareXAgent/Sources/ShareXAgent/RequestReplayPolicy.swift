@@ -16,16 +16,16 @@ public enum RequestReplayPolicy {
     /// - Parameters:
     ///   - requestSessionExists: A session folder with the request ID as its name is on disk.
     ///   - targetSession: The manifest of `targetSession(of:)`, when it loads.
-    public static func keepsResponse(_ response: AgentResponse, to command: AgentCommand,
-                                     requestSessionExists: Bool, targetSession: CaptureSession?) -> Bool {
-        if response.ok { return true }
+    public static func keepsResult(of command: AgentCommand, requestID: UUID, succeeded: Bool,
+                                   requestSessionExists: Bool, targetSession: CaptureSession?) -> Bool {
+        if succeeded { return true }
         switch command {
         case .recordingStart: return requestSessionExists
         case .screenshot(_, let sessionID):
             guard sessionID != nil else { return requestSessionExists }
-            return targetSession?.artifacts.contains(where: { $0.id == response.id }) ?? false
+            return targetSession?.artifacts.contains(where: { $0.id == requestID }) ?? false
         case .sessionMark:
-            return targetSession?.markers.contains(where: { $0.id == response.id }) ?? false
+            return targetSession?.markers.contains(where: { $0.id == requestID }) ?? false
         // A stop writes nothing under its own ID. A repeated stop only reads the session.
         case .recordingStop: return false
         case .capabilities, .targetsList, .recordingStatus, .artifactsList: return false

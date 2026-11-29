@@ -17,6 +17,7 @@ final class AgentCaptureService {
     @ObservationIgnored private var screenshotBusy = false
     private(set) var shuttingDown = false
     private(set) var recordingError: String?
+    @ObservationIgnored private var startingManual = false
 
     private struct PendingRequest { let request: AgentRequest; let task: Task<AgentResponse, Never> }
     @MainActor @Observable fileprivate final class ActiveRecording {
@@ -63,6 +64,11 @@ final class AgentCaptureService {
     }
 
     func startManual(target: String, includeCursor: Bool) async {
+        // The start suspends before it owns the recording slot. A second click in that time has no effect.
+        // Without this guard it reported the slot as busy while the first recording started.
+        guard !startingManual else { return }
+        startingManual = true
+        defer { startingManual = false }
         recordingError = nil
         do {
             try requireCaptureAccess(origin: .human)
@@ -138,7 +144,7 @@ final class AgentCaptureService {
                 return .success(request.id, try JSONValue.encode(capabilities))
             }
             guard enabled else { throw AgentFailure(.disabled, "Enable agent capture in ShareX Settings before using capture tools.") }
-            guard !shuttingDown else { throw AgentFailure(.interrupted, "ShareX is shutting down.") }
+            guard !shuttingDown else { throw AgentFailure(.unavailable, "ShareX is closing and accepts no new work. Open it again, then retry.") }
             try await startStorage()
             guard enabled, !shuttingDown else { throw AgentFailure(.disabled, "Agent capture is disabled.") }
             if let pending = requests[request.id] {
@@ -150,27 +156,25 @@ final class AgentCaptureService {
             let task = Task<AgentResponse, Never> { @MainActor in
                 do {
                     if let saved = try await sessions.request(request.id) {
-                        guard saved.request == request else { return .failure(request.id, AgentFailure(.requestConflict, "This request ID was already used with different command content.")) }
-                        return saved.response ?? .failure(request.id, AgentFailure(.interrupted, "This request was accepted but has no committed result. It will not run again."))
+                        guard saved.request == request else { return .failure(request.id, AgentFailure(.requestConflict, "This request ID was already used with different command content."), stored: true) }
+                        return saved.response?.replayed ?? .failure(request.id, AgentFailure(.interrupted, "ShareX accepted this request and stopped before it stored a result. The request does not run again."), stored: true)
                     }
                     try await sessions.accept(request)
-                } catch { return .failure(request.id, Self.failure(error, defaultCode: .storageFailed)) }
-                let response: AgentResponse
-                do { response = .success(request.id, try await run(command, requestID: request.id)) }
-                catch { response = .failure(request.id, Self.failure(error)) }
-                do {
-                    try await sessions.settle(request, command: command, response: response)
-                    return response
-                } catch {
-                    return .failure(request.id, Self.failure(error, defaultCode: .storageFailed))
-                }
+                } catch { return .failure(request.id, Self.failure(error, defaultCode: .storageFailed), stored: false) }
+                let outcome: Result<JSONValue, AgentFailure>
+                do { outcome = .success(try await run(command, requestID: request.id)) }
+                catch { outcome = .failure(Self.failure(error)) }
+                do { return try await sessions.settle(request, command: command, outcome: outcome) }
+                // The accepted record stays without a result, so this request ID does not run again.
+                catch { return .failure(request.id, Self.failure(error, defaultCode: .storageFailed), stored: true) }
             }
             requests[request.id] = PendingRequest(request: request, task: task)
             let response = await task.value
             requests[request.id] = nil
             await refreshStorage()
             return response
-        } catch { return .failure(request.id, Self.failure(error)) }
+        // Every failure that reaches this point occurred before ShareX accepted the request.
+        } catch { return .failure(request.id, Self.failure(error), stored: false) }
     }
 
     private func startStorage() async throws {
@@ -308,7 +312,7 @@ final class AgentCaptureService {
             let stats = try await recorder.start()
             session = try await sessions.update(recording.id) { session in
                 session.state = .recording; session.startedAt = stats.startedAt
-                session.acceptedFrames = stats.acceptedFrames; session.droppedFrames = stats.droppedFrames
+                session.apply(stats)
             }
             recordingSnapshot = session
             recording.monitor = Task { @MainActor in await monitor(recording) }
@@ -354,7 +358,7 @@ final class AgentCaptureService {
                     session.artifacts[index].byteCount = published.1; session.artifacts[index].sha256 = published.2
                     session.artifacts[index].widthPixels = video.width; session.artifacts[index].heightPixels = video.height
                     session.artifacts[index].durationSeconds = video.duration
-                    session.acceptedFrames = video.statistics.acceptedFrames; session.droppedFrames = video.statistics.droppedFrames
+                    session.apply(video.statistics)
                     session.state = .completed; session.endedAt = Date(); session.stopReason = reason
                 }
                 recordingSnapshot = session
@@ -389,11 +393,13 @@ final class AgentCaptureService {
                 if ticks % 4 == 0 {
                     _ = try await targets.resolve(recording.selection, recording: true)
                     if let stats, var session = try? await sessions.load(recording.id) {
-                        session.acceptedFrames = stats.acceptedFrames; session.droppedFrames = stats.droppedFrames
+                        session.apply(stats)
                         recordingSnapshot = session
                     }
                 }
             } catch {
+                // A stop that arrived during this check owns the result. The monitor must not turn it into a failure.
+                guard recording.finalization == nil else { return }
                 let failure = Self.failure(error)
                 if failure.code == .diskFull { _ = try? await finish(recording, reason: "disk_reserve"); return }
                 recording.failure = failure
@@ -405,9 +411,7 @@ final class AgentCaptureService {
 
     private func status(_ id: UUID) async throws -> CaptureSession {
         var session = try await sessions.load(id)
-        if let active, active.id == id, let stats = await active.recorder?.statistics() {
-            session.acceptedFrames = stats.acceptedFrames; session.droppedFrames = stats.droppedFrames
-        }
+        if let active, active.id == id, let stats = await active.recorder?.statistics() { session.apply(stats) }
         return session
     }
     private func stopActive(reason: String) async {
@@ -423,5 +427,12 @@ final class AgentCaptureService {
     }
     private static func failure(_ error: Error, defaultCode: AgentErrorCode = .captureFailed) -> AgentFailure {
         error as? AgentFailure ?? AgentFailure(defaultCode, error.localizedDescription)
+    }
+}
+
+private extension CaptureSession {
+    mutating func apply(_ statistics: RecorderStatistics) {
+        acceptedFrames = statistics.acceptedFrames; droppedFrames = statistics.droppedFrames
+        longestSourceGapSeconds = statistics.longestSourceGapSeconds
     }
 }
