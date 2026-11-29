@@ -17,6 +17,7 @@ final class AgentCaptureService {
     @ObservationIgnored private var screenshotBusy = false
     private(set) var shuttingDown = false
     private(set) var recordingError: String?
+    @ObservationIgnored private var startingManual = false
 
     private struct PendingRequest { let request: AgentRequest; let task: Task<AgentResponse, Never> }
     @MainActor @Observable fileprivate final class ActiveRecording {
@@ -63,6 +64,11 @@ final class AgentCaptureService {
     }
 
     func startManual(target: String, includeCursor: Bool) async {
+        // The start suspends before it owns the recording slot. A second click in that time has no effect.
+        // Without this guard it reported the slot as busy while the first recording started.
+        guard !startingManual else { return }
+        startingManual = true
+        defer { startingManual = false }
         recordingError = nil
         do {
             try requireCaptureAccess(origin: .human)

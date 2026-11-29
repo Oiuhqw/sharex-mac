@@ -58,8 +58,22 @@ struct Driver {
         let (bad, good) = await unreadableFolderDoesNotBlockStorage()
         await newBehavior(bad: bad, good: good)
         await sessionListing()
+        await secondManualStartHasNoEffect()
         print(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Two clicks on Start Recording reach the service before the first one owns the recording slot.
+    static func secondManualStartHasNoEffect() async {
+        let service = newService()
+        let before = folderCount()
+        async let first: Void = service.startManual(target: "display", includeCursor: true)
+        async let second: Void = service.startManual(target: "display", includeCursor: true)
+        _ = await (first, second)
+        check("a second manual start during the first one shows no error and starts one recording",
+              service.recordingError == nil && service.isRecording && folderCount() == before + 1,
+              service.recordingError ?? "no error text")
+        await service.stopActive()
     }
 
     static func refusedStartRunsOnRetry() async {

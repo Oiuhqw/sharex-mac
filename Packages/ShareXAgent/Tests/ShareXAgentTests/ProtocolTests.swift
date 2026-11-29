@@ -82,3 +82,19 @@ import Testing
     let codes: [AgentErrorCode] = [.interrupted, .startupTimeout, .unavailable, .connectionLost, .timeout]
     #expect(codes.map(\.rawValue) == ["interrupted", "startup_timeout", "unavailable", "connection_lost", "timeout"])
 }
+
+@Test func replyWithAnErrorCodeFromANewerAppStillDecodes() throws {
+    let id = UUID()
+    let newer = #"{"version":1,"id":"\#(id.uuidString)","ok":false,"retry":"same_request_id","#
+        + #""error":{"code":"quota_exceeded","message":"The daily capture quota is used."}}"#
+    let response = try JSONDecoder().decode(AgentResponse.self, from: Data(newer.utf8))
+    #expect(response.error?.code == .internalError)
+    #expect(response.error?.message == "The daily capture quota is used.")
+    #expect(response.retry == .sameRequestID)
+    // A known code is not changed.
+    let known = try JSONDecoder().decode(AgentFailure.self, from: Data(#"{"code":"connection_lost","message":"Closed."}"#.utf8))
+    #expect(known.code == .connectionLost)
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(AgentFailure.self, from: Data(#"{"code":7,"message":"Not a string."}"#.utf8))
+    }
+}

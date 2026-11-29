@@ -83,6 +83,12 @@ public enum AgentErrorCode: String, Codable, Sendable {
     case connectionLost = "connection_lost"
     /// No reply arrived before the deadline. The request can still be in progress.
     case timeout
+
+    /// A newer app can send a code that this version does not know. The reply then still decodes, with its
+    /// message and its retry advice, and the code becomes `internal_error`.
+    public init(from decoder: any Decoder) throws {
+        self = AgentErrorCode(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .internalError
+    }
 }
 
 /// The request ID to use when a caller tries again after a failure. It does not promise that the next try succeeds.
