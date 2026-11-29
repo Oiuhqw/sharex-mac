@@ -12,6 +12,7 @@ actor CaptureSessions {
     nonisolated let root: URL
     private let fileManager = FileManager.default
     private let maximumRequests = 20_000
+    private static let metadataLimit = 2_097_152
     private var unreadable: Set<UUID> = []
     private var requestCount = 0
     // The session IDs as listed when the root folder had this modification date. A filesystem can store coarse dates,
@@ -102,7 +103,8 @@ actor CaptureSessions {
             throw AgentFailure(.requestConflict, "This request ID already created a session. Use a new request ID.")
         }
         guard requestCount < maximumRequests else { throw AgentFailure(.limitReached, "The stored request limit is reached. Restart ShareX to remove request records older than 7 days.") }
-        try checkReserve()
+        // A stop adds no capture data. A refused stop would leave the recorder running on a disk that is almost full.
+        if request.operation != .recordingStop { try checkReserve() }
         let bytes = try encoder().encode(RequestRecord(request: request, response: nil))
         try AtomicFile.create(bytes, at: requestURL(request.id))
         requestCount += 1
@@ -140,11 +142,17 @@ actor CaptureSessions {
     }
 
     func checkReserve(additionalBytes: Int64 = 0) throws {
-        let values = try root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        guard let available = values.volumeAvailableCapacityForImportantUsage,
-              available >= CaptureLimits().diskReserveBytes + additionalBytes else {
-            throw AgentFailure(.diskFull, "Capture requires at least 256 MiB of free disk reserve.")
+        let reserve = CaptureLimits().diskReserveBytes
+        guard let available = try Self.availableBytes(at: root), available >= reserve + additionalBytes else {
+            throw AgentFailure(.diskFull, "Capture requires at least \(reserve / 1_048_576) MiB of free disk reserve.")
         }
+    }
+
+    /// The free space on the volume of `url`. A URL object keeps the resource values that it read, and only a pass
+    /// of a run loop clears them. This code has no run loop, so each reading uses a new URL object.
+    nonisolated static func availableBytes(at url: URL) throws -> Int64? {
+        try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
     }
 
     func byteCount(at url: URL) throws -> Int64 {
@@ -240,13 +248,13 @@ actor CaptureSessions {
         let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW)
         guard descriptor >= 0 else { throw storageError("Cannot read agent metadata") }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        let data = try handle.read(upToCount: 2_097_153) ?? Data()
-        guard data.count <= 2_097_152 else { throw AgentFailure(.storageFailed, "Agent metadata exceeds its size limit.") }
+        let data = try handle.read(upToCount: Self.metadataLimit + 1) ?? Data()
+        guard data.count <= Self.metadataLimit else { throw AgentFailure(.storageFailed, "Agent metadata exceeds its size limit.") }
         return try JSONDecoder().decode(type, from: data)
     }
     private func atomicJSON<T: Encodable>(_ value: T, to url: URL) throws {
         let data = try encoder().encode(value)
-        guard data.count <= 2_097_152 else { throw AgentFailure(.limitReached, "The session metadata limit is reached.") }
+        guard data.count <= Self.metadataLimit else { throw AgentFailure(.limitReached, "The session metadata limit is reached.") }
         try AtomicFile.replace(data, at: url)
     }
     nonisolated private static func syncDirectory(_ directory: URL) throws {

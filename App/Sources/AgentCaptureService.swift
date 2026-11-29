@@ -392,6 +392,8 @@ final class AgentCaptureService {
                     }
                 }
             } catch {
+                // A stop that arrived during this check owns the result. The monitor must not turn it into a failure.
+                guard recording.finalization == nil else { return }
                 let failure = Self.failure(error)
                 if failure.code == .diskFull { _ = try? await finish(recording, reason: "disk_reserve"); return }
                 recording.failure = failure

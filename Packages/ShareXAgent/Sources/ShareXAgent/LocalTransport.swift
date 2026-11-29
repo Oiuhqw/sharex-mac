@@ -52,7 +52,8 @@ public struct AgentEndpoint: Sendable {
 public struct LocalAgentClient: Sendable {
     public let endpoint: AgentEndpoint
     public let timeout: TimeInterval
-    public init(endpoint: AgentEndpoint = AgentEndpoint(), timeout: TimeInterval = 65) {
+    /// The client waits longer than the server waits for its handler, so the server's `timeout` reply arrives.
+    public init(endpoint: AgentEndpoint = AgentEndpoint(), timeout: TimeInterval = LocalAgentServer.handlerWaitSeconds + 5) {
         self.endpoint = endpoint; self.timeout = timeout
     }
 
@@ -75,7 +76,7 @@ public struct LocalAgentClient: Sendable {
         }
         try verifyPeer(descriptor)
         try writeFrame(try request.canonicalData(), descriptor, deadline: deadline)
-        let data = try readFrame(descriptor, maximum: 8 * 1024 * 1024, deadline: deadline)
+        let data = try readFrame(descriptor, maximum: maximumResponseBytes, deadline: deadline)
         let response = try JSONDecoder().decode(AgentResponse.self, from: data)
         guard response.version == 1, response.id == request.id, response.ok == (response.error == nil),
               response.ok == (response.result != nil) else {
@@ -87,6 +88,8 @@ public struct LocalAgentClient: Sendable {
 
 public final class LocalAgentServer: @unchecked Sendable {
     public typealias Handler = @Sendable (AgentRequest) async -> AgentResponse
+    /// How long the server waits for an operation before it tells the client to ask again.
+    public static let handlerWaitSeconds: TimeInterval = 60
     private let queue = DispatchQueue(label: "com.sharexmac.agent.listener")
     private let queueKey = DispatchSpecificKey<Bool>()
     private let slots = DispatchSemaphore(value: 8)
@@ -190,14 +193,14 @@ public final class LocalAgentServer: @unchecked Sendable {
                         _ = try OperationCatalog.validate(request)
                         let completion = ResponseBox()
                         Task { completion.finish(await handler(request)) }
-                        guard completion.ready.wait(timeout: .now() + 60) == .success, let value = completion.get() else {
+                        guard completion.ready.wait(timeout: .now() + Self.handlerWaitSeconds) == .success, let value = completion.get() else {
                             throw AgentFailure(.timeout, "The operation is still in progress. Send the same request again to get its result.")
                         }
                         response = value
                     } catch let failure as AgentFailure { response = .failure(request.id, failure, stored: false) }
                     catch { response = .failure(request.id, AgentFailure(.internalError, error.localizedDescription), stored: false) }
                     let encoded = try JSONEncoder().encode(response)
-                    guard encoded.count <= 8 * 1024 * 1024 else { throw AgentFailure(.limitReached, "Response exceeds transport limit.") }
+                    guard encoded.count <= maximumResponseBytes else { throw AgentFailure(.limitReached, "Response exceeds transport limit.") }
                     try writeFrame(encoded, client, deadline: Deadline(seconds: 5))
                 } catch {}
             }
@@ -222,6 +225,7 @@ private struct Deadline {
     }
 }
 
+private let maximumResponseBytes = 8 * 1024 * 1024
 private let replyTimeout = AgentFailure(.timeout, "ShareX did not reply before the deadline. The request can still be in progress.")
 private let connectionLost = AgentFailure(.connectionLost, "The connection to ShareX closed before the reply arrived. The result is unknown.")
 

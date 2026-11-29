@@ -113,7 +113,7 @@ public final class MCPServer {
             for byte in buffer.prefix(count) {
                 if byte == 10 {
                     try Self.drainingTemporaryObjects {
-                        let response = oversized ? rpcError(.null, -32600, "Message exceeds 65536 bytes.") : handle(line)
+                        let response = oversized ? rpcError(.null, -32600, "Message exceeds \(CaptureLimits().maxRequestBytes) bytes.") : handle(line)
                         if let response { try output.write(contentsOf: JSONEncoder().encode(response) + Data([10])) }
                     }
                     line.removeAll(keepingCapacity: true)

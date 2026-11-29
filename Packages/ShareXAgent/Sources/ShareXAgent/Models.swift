@@ -40,7 +40,8 @@ public struct RecordingOptions: Codable, Equatable, Sendable {
     public let fps: Int
     public let maxDurationSeconds: Double
     public let maxBytes: Int64
-    public init(fps: Int = 30, maxDurationSeconds: Double = 1800, maxBytes: Int64 = 2_147_483_648) {
+    public init(fps: Int = 30, maxDurationSeconds: Double = Double(CaptureLimits().defaultDurationSeconds),
+                maxBytes: Int64 = CaptureLimits().maxRecordingBytes) {
         self.fps = fps; self.maxDurationSeconds = maxDurationSeconds; self.maxBytes = maxBytes
     }
 }

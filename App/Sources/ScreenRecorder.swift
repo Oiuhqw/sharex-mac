@@ -219,7 +219,7 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
         } else {
             do {
                 let bytes = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-                let available = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
+                let available = try CaptureSessions.availableBytes(at: url) ?? 0
                 if bytes >= options.maxBytes - min(options.maxBytes / 10, 16_777_216) { reason = "byte_limit" }
                 else if available < CaptureLimits().diskReserveBytes + 8_388_608 { reason = "disk_reserve" }
                 else { reason = nil }
