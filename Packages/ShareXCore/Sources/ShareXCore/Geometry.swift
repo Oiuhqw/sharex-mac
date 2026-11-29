@@ -252,14 +252,12 @@ public enum EffectMath {
 
     /// Gaussian sigma in pixels. Three box passes of radius r approximate σ = r; strength is floored at
     /// `minStrength` points so even the weakest setting does not leave small text readable.
-    public static func blurSigma(strength: Double, scale: CGFloat) -> Double {
-        let sc = Double(scale).isFinite && scale > 0 ? Double(scale) : 1
-        let v = max(minStrength, strength) * sc
-        return v.isFinite ? max(minStrength, v) : minStrength
-    }
+    public static func blurSigma(strength: Double, scale: CGFloat) -> Double { flooredPixels(strength: strength, scale: scale) }
 
     /// Pixelate block size in pixels; floored at `minStrength` points like blur.
-    public static func pixelateBlock(strength: Double, scale: CGFloat) -> Double {
+    public static func pixelateBlock(strength: Double, scale: CGFloat) -> Double { flooredPixels(strength: strength, scale: scale) }
+
+    private static func flooredPixels(strength: Double, scale: CGFloat) -> Double {
         let sc = Double(scale).isFinite && scale > 0 ? Double(scale) : 1
         let v = max(minStrength, strength) * sc
         return v.isFinite ? max(minStrength, v) : minStrength

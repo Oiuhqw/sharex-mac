@@ -58,18 +58,35 @@ public struct ShapeStyle: Codable, Hashable, Sendable {
                   filled: v(.filled, def.filled), fontSize: v(.fontSize, def.fontSize), strength: v(.strength, def.strength))
     }
 
-    /// Clamped to the ranges the toolbar offers (see ToolbarView), so stored styles can't produce
-    /// negative radii, invisible marks or runaway blur sizes.
-    public func sanitized() -> ShapeStyle {
-        func c(_ x: Double, _ lo: Double, _ hi: Double, _ def: Double) -> Double { x.isFinite ? min(max(lo, x), hi) : def }
-        return ShapeStyle(color: color.sanitized(), width: c(width, 0, 40, 4), opacity: c(opacity, 0.1, 1, 1), filled: filled,
-                          fontSize: c(fontSize, 8, 96, 24), strength: c(strength, 0, 100, 12))
+    /// The ranges of the style controls. The controls, `sanitized()` and the renderer all read these values.
+    public enum Limits {
+        public static let width: ClosedRange<Double> = 1...40
+        public static let fontSize: ClosedRange<Double> = 8...96
+        public static let opacity: ClosedRange<Double> = 0.1...1
+        /// Spotlight dim in percent, or the blur radius and pixel block size in points.
+        public static let strength: ClosedRange<Double> = 2...90
+
+        /// Blur and pixelate start at `EffectMath.minStrength`, so the weakest setting still hides small text.
+        public static func strength(for kind: ShapeKind) -> ClosedRange<Double> {
+            kind == .blur || kind == .pixelate ? EffectMath.minStrength...strength.upperBound : strength
+        }
     }
 
-    /// `sanitized()` plus per-tool floors: blur and pixelate never go below `EffectMath.minStrength`.
+    /// Holds a stored style to `Limits`, so it cannot produce negative radii, invisible marks or runaway blur sizes.
+    /// Width also accepts 0, because the tools that draw no stroke store that value.
+    public func sanitized() -> ShapeStyle {
+        func c(_ x: Double, _ range: ClosedRange<Double>, _ def: Double) -> Double {
+            x.isFinite ? min(max(range.lowerBound, x), range.upperBound) : def
+        }
+        return ShapeStyle(color: color.sanitized(), width: c(width, 0...Limits.width.upperBound, 4),
+                          opacity: c(opacity, Limits.opacity, 1), filled: filled,
+                          fontSize: c(fontSize, Limits.fontSize, 24), strength: c(strength, Limits.strength, 12))
+    }
+
+    /// `sanitized()` with the strength range of the tool.
     public func sanitized(for kind: ShapeKind) -> ShapeStyle {
         var s = sanitized()
-        if kind == .blur || kind == .pixelate { s.strength = max(EffectMath.minStrength, s.strength) }
+        s.strength = max(Limits.strength(for: kind).lowerBound, s.strength)
         return s
     }
 

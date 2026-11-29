@@ -144,7 +144,7 @@ final class Renderer {
             ctx.beginPath()
             ctx.addRect(CGRect(origin: .zero, size: pointSize))
             ctx.addEllipse(in: a.rect)
-            ctx.setFillColor(Imaging.cgColor(.black, opacity: min(0.9, s.strength / 100)))
+            ctx.setFillColor(Imaging.cgColor(.black, opacity: min(ShapeStyle.Limits.strength.upperBound, s.strength) / 100))
             ctx.fillPath(using: .evenOdd)
         case .text:
             drawText(a, ctx: ctx)

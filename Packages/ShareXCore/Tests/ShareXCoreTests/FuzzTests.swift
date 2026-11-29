@@ -271,7 +271,7 @@ final class FuzzTests: XCTestCase {
             for c in [o.borderColor.r, o.borderColor.g, o.borderColor.b, o.borderColor.a, st.color.r, st.opacity] {
                 XCTAssertTrue((0...1).contains(c), "case \(i): \(c)")
             }
-            XCTAssertTrue((0...40).contains(st.width) && (8...96).contains(st.fontSize) && (0...100).contains(st.strength), "case \(i)")
+            XCTAssertTrue((0...40).contains(st.width) && (8...96).contains(st.fontSize) && (2...90).contains(st.strength), "case \(i)")
             XCTAssertEqual(o.sanitized(), o); XCTAssertEqual(st.sanitized(), st)
             XCTAssertEqual(AppSettings.decode(d.encoded()), d, "case \(i)")
             // Decorating with the stored width is now always representable in pixels.

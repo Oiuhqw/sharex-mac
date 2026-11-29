@@ -37,9 +37,15 @@ final class ToolbarView: NSVisualEffectView, NSPopoverDelegate {
     private let statusLabel = NSTextField(labelWithString: "")
     private let outputLabel = NSTextField(labelWithString: "")
     private let popover = NSPopover()
-    private let width = TrackingSlider(value: 4, minValue: 1, maxValue: 40, target: nil, action: nil)
-    private let opacity = TrackingSlider(value: 1, minValue: 0.1, maxValue: 1, target: nil, action: nil)
-    private let strength = TrackingSlider(value: 12, minValue: 2, maxValue: 90, target: nil, action: nil)
+    private let width = ToolbarView.slider(4, ShapeStyle.Limits.width)
+    private let opacity = ToolbarView.slider(1, ShapeStyle.Limits.opacity)
+    private let strength = ToolbarView.slider(12, ShapeStyle.Limits.strength)
+    private static func slider(_ value: Double, _ range: ClosedRange<Double>) -> TrackingSlider {
+        TrackingSlider(value: value, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
+    }
+    private static func setRange(_ range: ClosedRange<Double>, of slider: NSSlider) {
+        slider.minValue = range.lowerBound; slider.maxValue = range.upperBound
+    }
     private let widthLabel = NSTextField(labelWithString: "Width")
     private let widthValue = NSTextField(labelWithString: "")
     private let opacityValue = NSTextField(labelWithString: "")
@@ -241,13 +247,14 @@ final class ToolbarView: NSVisualEffectView, NSPopoverDelegate {
         if kind == .smartErase, popover.isShown { popover.close() }
         if let kind, let style {
             let font = kind == .text || kind == .step
-            width.minValue = font ? 8 : 1; width.maxValue = font ? 96 : 40; width.doubleValue = font ? style.fontSize : style.width
+            Self.setRange(font ? ShapeStyle.Limits.fontSize : ShapeStyle.Limits.width, of: width)
+            width.doubleValue = font ? style.fontSize : style.width
             width.isEnabled = [.rectangle, .ellipse, .line, .arrow, .pen, .text, .step].contains(kind)
             widthLabel.stringValue = font ? "Text size" : "Width"
             widthValue.stringValue = width.isEnabled ? "\(Int(width.doubleValue.rounded())) pt" : "—"
             opacity.doubleValue = style.opacity; opacity.isEnabled = !kind.isEffect
             opacityValue.stringValue = opacity.isEnabled ? "\(Int((style.opacity * 100).rounded()))%" : "—"
-            strength.minValue = kind == .blur || kind == .pixelate ? EffectMath.minStrength : 2
+            Self.setRange(ShapeStyle.Limits.strength(for: kind), of: strength)
             strength.doubleValue = style.strength; strength.isEnabled = [.blur, .pixelate, .spotlight].contains(kind)
             strengthValue.stringValue = strength.isEnabled ? "\(Int(style.strength.rounded()))" : "—"
             fill.state = style.filled ? .on : .off; fill.isEnabled = [.rectangle, .ellipse, .text].contains(kind)
