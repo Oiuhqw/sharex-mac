@@ -206,6 +206,13 @@ actor CaptureSessions {
         return (final, size, hash)
     }
 
+    /// Writes the caption file next to a published video. A caption file is never replaced.
+    nonisolated static func publishCaptions(_ text: String, beside video: URL) throws -> URL {
+        let url = video.deletingLastPathComponent().appendingPathComponent(SessionCaptions.fileName)
+        try AtomicFile.create(Data(text.utf8), at: url)
+        return url
+    }
+
     private func recover() throws {
         for id in try sessionIDs() {
             guard var session = try? load(id) else { continue }

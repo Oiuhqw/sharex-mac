@@ -28,12 +28,20 @@ final class CaptureTargets {
         let content = try await content()
         let candidates = current(content)
         var next: [String: Entry] = [:]
+        // `current` gives the displays first, so each window finds its display here.
+        var displays: [(token: String, frame: CaptureRegion)] = []
         for candidate in candidates.prefix(maximumTargets) {
             let old = entries.first { $0.value.identity == candidate.identity }
             let token = old?.key ?? UUID().uuidString
+            let frame = CaptureRegion(x: candidate.frame.minX, y: candidate.frame.minY,
+                                      width: candidate.identity.width, height: candidate.identity.height)
+            var placement: (display: String, region: CaptureRegion)?
+            if candidate.identity.kind == .display { displays.append((token, frame)) }
+            else { placement = CaptureGeometry.placement(of: frame, on: displays) }
             let value = CaptureTarget(token: token, kind: candidate.identity.kind, name: candidate.name,
                 application: candidate.application, widthPoints: candidate.identity.width,
-                heightPoints: candidate.identity.height, pixelScale: candidate.identity.scale)
+                heightPoints: candidate.identity.height, pixelScale: candidate.identity.scale,
+                display: placement?.display, displayRegion: placement?.region)
             next[token] = Entry(target: value, identity: candidate.identity)
         }
         entries = next
@@ -94,7 +102,9 @@ final class CaptureTargets {
         return Resolved(target: entry.target, filter: filter, configuration: config, scale: entry.identity.scale)
     }
 
-    private struct Candidate { let identity: Identity; let name: String; let application: String? }
+    /// `frame` uses global points with a top-left origin. It is not part of the identity, so a window keeps its
+    /// token when it moves.
+    private struct Candidate { let identity: Identity; let name: String; let application: String?; let frame: CGRect }
 
     private func current(_ content: SCShareableContent, matching identity: Identity? = nil) -> [Candidate] {
         var values: [Candidate] = content.displays.compactMap { display in
@@ -104,7 +114,7 @@ final class CaptureTargets {
             let owner = uuid.map { CFUUIDCreateString(nil, $0) as String } ?? "display-\(display.displayID)"
             return Candidate(identity: Identity(kind: .display, nativeID: display.displayID, owner: owner,
                 width: Double(display.width), height: Double(display.height), scale: Double(screen.backingScaleFactor),
-                displayFrame: display.frame), name: screen.localizedName, application: nil)
+                displayFrame: display.frame), name: screen.localizedName, application: nil, frame: display.frame)
         }
         values += content.windows.compactMap { window in
             if let identity, identity.kind != .window || identity.nativeID != window.windowID { return nil }
@@ -116,7 +126,7 @@ final class CaptureTargets {
             return Candidate(identity: Identity(kind: .window, nativeID: window.windowID, owner: owner,
                 width: window.frame.width, height: window.frame.height, scale: Double(filter.pointPixelScale), displayFrame: nil),
                 name: window.title?.isEmpty == false ? String(window.title!.prefix(512)) : app.applicationName,
-                application: app.applicationName)
+                application: app.applicationName, frame: window.frame)
         }
         return values
     }

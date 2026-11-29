@@ -544,7 +544,7 @@ class Run(SETUP.Run):
                 before = self.maintenance_snapshot(include_evidence=False)
                 self.press("maintenance.reset")
                 self.inspect("maintenance.confirm")
-                require(self.cli("capabilities").get("activeSessionID") == session["id"],
+                require(self.cli("capabilities").get("activeSessionIDs") == [session["id"]],
                         "Recording failed before maintenance confirmation.")
                 self.press("maintenance.confirm")
                 step["failureUI"] = self.refusal(timeout=45)

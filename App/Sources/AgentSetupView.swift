@@ -32,13 +32,14 @@ struct AgentSetupView: View {
                 if let session = service.recordingSnapshot, !session.state.isTerminal {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label(session.state.agentStatusTitle, systemImage: "record.circle").foregroundStyle(.red)
+                            Label(service.recordingCount > 1 ? "\(service.recordingCount) agent recordings are active" : session.state.agentStatusTitle,
+                                  systemImage: "record.circle").foregroundStyle(.red)
                             Text(session.source.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("settings.agents.recordingStatus")
                         Spacer()
-                        Button("Stop Recording") { Task { await service.stopActive() } }
+                        Button(service.recordingCount > 1 ? "Stop All Recordings" : "Stop Recording") { Task { await service.stopActive() } }
                             .disabled(session.state == .finalizing)
                             .accessibilityIdentifier("settings.agents.stop")
                     }

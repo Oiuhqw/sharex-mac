@@ -10,7 +10,7 @@ public enum AgentCLI {
       sharex capabilities
       sharex targets list
       sharex screenshot --target TOKEN [--region X,Y,WIDTH,HEIGHT] [--session UUID]
-      sharex recording start --target TOKEN [--duration SECONDS] [--fps N] [--max-bytes N]
+      sharex recording start --target TOKEN [--region X,Y,WIDTH,HEIGHT] [--duration SECONDS] [--fps N] [--max-bytes N] [--show-clicks]
       sharex recording status --session UUID
       sharex recording stop --session UUID
       sharex session mark --session UUID --label TEXT [--outcome passed|failed|unknown]
@@ -35,14 +35,15 @@ public enum AgentCLI {
             operation = value
         } else { throw AgentFailure(.invalidRequest, "Unknown command. Run sharex --help.") }
         let names = ["--target": "target", "--region": "region", "--session": "sessionID", "--duration": "maxDurationSeconds",
-                     "--fps": "fps", "--max-bytes": "maxBytes", "--label": "label", "--outcome": "outcome", "--include-cursor": "includeCursor"]
+                     "--fps": "fps", "--max-bytes": "maxBytes", "--label": "label", "--outcome": "outcome"]
+        let switches = ["--include-cursor": "includeCursor", "--show-clicks": "showClicks"]
         var fields: [String: JSONValue] = [:]
         var requestID = UUID()
         var seen = Set<String>()
         while !words.isEmpty {
             let flag = words.removeFirst()
             guard seen.insert(flag).inserted else { throw AgentFailure(.invalidRequest, "Duplicate option \(flag).") }
-            if flag == "--include-cursor" { fields["includeCursor"] = .bool(true); continue }
+            if let name = switches[flag] { fields[name] = .bool(true); continue }
             guard flag == "--request-id" || names[flag] != nil else { throw AgentFailure(.invalidRequest, "Unknown option \(flag).") }
             guard !words.isEmpty else { throw AgentFailure(.invalidRequest, "\(flag) requires a value.") }
             let value = words.removeFirst()

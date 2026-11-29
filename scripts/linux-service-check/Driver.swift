@@ -59,6 +59,8 @@ struct Driver {
         await newBehavior(bad: bad, good: good)
         await sessionListing()
         await secondManualStartHasNoEffect()
+        await manualRecordingRunsAlone()
+        await markersBecomeCaptions()
         print(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
         exit(failures == 0 ? 0 : 1)
     }
@@ -78,17 +80,79 @@ struct Driver {
 
     static func refusedStartRunsOnRetry() async {
         let service = newService()
-        let first = AgentRequest(operation: .recordingStart, arguments: target)
-        let started = await service.execute(first)
-        check("a recording starts", started.ok && session(started)?.state == .recording, describe(started))
-        let second = AgentRequest(operation: .recordingStart, arguments: target)
-        let refused = await service.execute(second)
-        check("a second start is refused as busy and advises the same request ID", refused.error?.code == .busy && refused.retry == .sameRequestID, describe(refused))
-        let stopped = await send(service, .recordingStop, ["sessionID": .string(first.id.uuidString)])
-        check("the first recording completes", session(stopped)?.state == .completed, describe(stopped))
-        let retried = await service.execute(second)
-        check("the refused start runs on retry with the same request ID", retried.ok && session(retried)?.id == second.id, describe(retried))
-        _ = await send(service, .recordingStop, ["sessionID": .string(second.id.uuidString)])
+        let limit = CaptureLimits().maxConcurrentRecordings
+        let running = (0..<limit).map { _ in AgentRequest(operation: .recordingStart, arguments: target) }
+        var started: [AgentResponse] = []
+        for request in running { started.append(await service.execute(request)) }
+        let active = await capabilities(service)?.activeSessionIDs
+        check("\(limit) recordings run at one time and capabilities lists them oldest first",
+              limit > 1 && started.allSatisfy { session($0)?.state == .recording } && active == running.map(\.id),
+              "\(started.map { describe($0) }) | \(String(describing: active))")
+        let extra = AgentRequest(operation: .recordingStart, arguments: target)
+        let refused = await service.execute(extra)
+        check("a start above the limit is refused as busy and advises the same request ID",
+              refused.error?.code == .busy && refused.retry == .sameRequestID
+                && running.allSatisfy { refused.error?.message.contains($0.id.uuidString) == true }, describe(refused))
+        let stopped = await send(service, .recordingStop, ["sessionID": .string(running[0].id.uuidString)])
+        let afterStop = await capabilities(service)?.activeSessionIDs
+        check("a stop ends its own recording and no other", session(stopped)?.state == .completed && afterStop == running.dropFirst().map(\.id),
+              "\(describe(stopped)) | \(String(describing: afterStop))")
+        let retried = await service.execute(extra)
+        check("the refused start runs on retry with the same request ID", retried.ok && session(retried)?.id == extra.id, describe(retried))
+        await service.stopActive()
+        var states: [RecordingState?] = []
+        for request in running + [extra] {
+            states.append(session(await send(service, .recordingStatus, ["sessionID": .string(request.id.uuidString)]))?.state)
+        }
+        let afterAll = await capabilities(service)?.activeSessionIDs
+        check("the stop action of ShareX stops every recording", states.allSatisfy { $0 == .completed } && afterAll == [] && !service.isRecording,
+              "\(states) | \(String(describing: afterAll))")
+    }
+
+    static func manualRecordingRunsAlone() async {
+        let service = newService()
+        await service.startManual(target: "display", includeCursor: true)
+        let refused = await send(service, .recordingStart, target)
+        check("an agent start during a manual recording is refused as busy",
+              service.recordingError == nil && service.recordingCount == 1 && refused.error?.code == .busy && refused.retry == .sameRequestID,
+              describe(refused))
+        await service.stopActive()
+        let agent = AgentRequest(operation: .recordingStart, arguments: target)
+        let started = await service.execute(agent)
+        let before = folderCount()
+        await service.startManual(target: "display", includeCursor: true)
+        check("a manual start during an agent recording shows an error and starts nothing",
+              session(started)?.state == .recording && service.recordingError != nil && service.recordingCount == 1 && folderCount() == before,
+              service.recordingError ?? "no error text")
+        _ = await send(service, .recordingStop, ["sessionID": .string(agent.id.uuidString)])
+    }
+
+    static func markersBecomeCaptions() async {
+        let service = newService()
+        func recording(_ response: AgentResponse) -> CaptureArtifact? { session(response)?.artifacts.first { $0.kind == .recording } }
+        let marked = AgentRequest(operation: .recordingStart, arguments: target)
+        _ = await service.execute(marked)
+        _ = await send(service, .sessionMark, ["sessionID": .string(marked.id.uuidString), "label": .string("Open the login page"), "outcome": .string("passed")])
+        let stopped = await send(service, .recordingStop, ["sessionID": .string(marked.id.uuidString)])
+        let video = recording(stopped)?.path.map { URL(fileURLWithPath: $0) }
+        let captions = recording(stopped)?.captionsPath.map { URL(fileURLWithPath: $0) }
+        let text = captions.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        check("a marker of a recording becomes a caption file next to the video",
+              captions != nil && captions?.lastPathComponent == SessionCaptions.fileName
+                && captions?.deletingLastPathComponent() == video?.deletingLastPathComponent()
+                && text?.hasPrefix("1\n00:00:00,") == true && text?.contains("Open the login page [passed]") == true,
+              "\(describe(stopped)) | \(String(describing: captions?.path)) | \(text ?? "no text")")
+        let late = await send(service, .sessionMark, ["sessionID": .string(marked.id.uuidString), "label": .string("After the video")])
+        let lateText = captions.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        check("a marker after the stop does not change the caption file", late.ok && lateText == text, describe(late))
+
+        let plain = AgentRequest(operation: .recordingStart, arguments: target)
+        _ = await service.execute(plain)
+        let plainStop = await send(service, .recordingStop, ["sessionID": .string(plain.id.uuidString)])
+        let folder = recording(plainStop)?.path.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+        check("a recording without markers has no caption file",
+              session(plainStop)?.state == .completed && recording(plainStop)?.captionsPath == nil
+                && folder.map { !exists($0.appendingPathComponent(SessionCaptions.fileName)) } == true, describe(plainStop))
     }
 
     static func unreadableFolderDoesNotBlockStorage() async -> (UUID, UUID) {
@@ -109,10 +173,12 @@ struct Driver {
         return (bad.id, good.id)
     }
 
-    static func storage(_ service: AgentCaptureService) async -> AgentStorageStatus? {
+    static func capabilities(_ service: AgentCaptureService) async -> AgentCapabilities? {
         let response = await send(service, .capabilities)
-        return (try? response.result?.decode(AgentCapabilities.self))?.storage
+        return try? response.result?.decode(AgentCapabilities.self)
     }
+
+    static func storage(_ service: AgentCaptureService) async -> AgentStorageStatus? { await capabilities(service)?.storage }
 
     static func newBehavior(bad: UUID, good: UUID) async {
         let cold = AgentCaptureService()

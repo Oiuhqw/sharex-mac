@@ -6,13 +6,15 @@ import ShareXAgent
 @Observable
 final class AgentCaptureService {
     static let enabledDefaultsKey = "agentCaptureEnabled"
-    private(set) var recordingSnapshot: CaptureSession?
     private(set) var storage = AgentStorageStatus()
     private(set) var enabled: Bool
     @ObservationIgnored private let targets = CaptureTargets()
     @ObservationIgnored private let sessions: CaptureSessions
     @ObservationIgnored private var storageReady: Task<Void, Error>?
-    private var active: ActiveRecording?
+    /// The recordings that run now, oldest first.
+    private var recordings: [ActiveRecording] = []
+    /// The last recording that ended. The windows show it when no recording runs.
+    private var ended: CaptureSession?
     @ObservationIgnored private var requests: [UUID: PendingRequest] = [:]
     @ObservationIgnored private var screenshotBusy = false
     private(set) var shuttingDown = false
@@ -32,6 +34,7 @@ final class AgentCaptureService {
         var monitor: Task<Void, Never>?
         var stopReason: String?
         var failure: AgentFailure?
+        var snapshot: CaptureSession?
         init(id: UUID, selection: CaptureSelection, options: RecordingOptions, origin: CaptureOrigin) {
             self.origin = origin
             self.id = id; self.selection = selection; self.options = options
@@ -44,13 +47,17 @@ final class AgentCaptureService {
         sessions = store
     }
 
+    /// The recording that the menu and the windows show: the newest one that is not in finalization.
+    private var shown: ActiveRecording? { recordings.last { $0.finalization == nil } ?? recordings.last }
+    var recordingSnapshot: CaptureSession? { shown == nil ? ended : shown?.snapshot }
     var recordingState: RecordingState? {
-        guard let active else { return recordingSnapshot?.state }
-        if active.finalization != nil { return .finalizing }
-        return recordingSnapshot?.id == active.id ? recordingSnapshot?.state : .starting
+        guard let shown else { return ended?.state }
+        if shown.finalization != nil { return .finalizing }
+        return shown.snapshot?.state ?? .starting
     }
-    var recordingOrigin: CaptureOrigin? { active?.origin ?? recordingSnapshot?.origin }
-    var isRecording: Bool { active != nil }
+    var recordingOrigin: CaptureOrigin? { shown?.origin ?? ended?.origin }
+    var isRecording: Bool { !recordings.isEmpty }
+    var recordingCount: Int { recordings.count }
     var evidenceDirectory: URL? { recordingSnapshot.map { sessions.root.appendingPathComponent($0.id.uuidString) } }
     var completedRecording: URL? {
         guard let session = recordingSnapshot, session.state == .completed,
@@ -81,19 +88,23 @@ final class AgentCaptureService {
 
     func quiesce() async throws {
         closeAdmission()
-        let recording = active
+        let stopping = recordings
         for pending in Array(requests.values) { _ = await pending.task.value }
-        if let recording {
-            let session = try await finish(recording, reason: "maintenance")
-            guard session.state == .completed else {
-                throw AgentFailure(.recordingFailed, "The recording could not be saved. Incomplete evidence remains at \(sessions.root.path). \(session.failure?.message ?? "")")
-            }
+        var failure: Error?
+        for result in await finishAll(stopping, reason: "maintenance") {
+            do {
+                let session = try result.get()
+                guard session.state == .completed else {
+                    throw AgentFailure(.recordingFailed, "The recording could not be saved. Incomplete evidence remains at \(sessions.root.path). \(session.failure?.message ?? "")")
+                }
+            } catch { failure = failure ?? error }
         }
+        if let failure { throw failure }
     }
 
     var accessState: AgentAccessState { AgentAccessState(enabled: enabled, screenRecordingGranted: CGPreflightScreenCaptureAccess()) }
     var capabilities: AgentCapabilities {
-        AgentCapabilities(access: accessState, sessionRoot: sessions.root.path, activeSessionID: active?.id, storage: storage)
+        AgentCapabilities(access: accessState, sessionRoot: sessions.root.path, activeSessionIDs: recordings.map(\.id), storage: storage)
     }
 
     func refreshStorage() async {
@@ -119,20 +130,21 @@ final class AgentCaptureService {
         guard !shuttingDown else { return }
         enabled = value
         UserDefaults.standard.set(value, forKey: Self.enabledDefaultsKey)
-        if !value, let active, active.origin == .agent {
-            Task { _ = try? await finish(active, reason: "access_revoked") }
+        if !value {
+            for recording in recordings where recording.origin == .agent {
+                Task { _ = try? await finish(recording, reason: "access_revoked") }
+            }
         }
     }
 
+    /// The stop action of the menu and the windows. It stops every recording.
     func stopActive() async {
-        do {
-            if let active { _ = try await finish(active, reason: "user_stop") }
-        } catch { recordingError = error.localizedDescription }
+        for case .failure(let error) in await finishAll(recordings, reason: "user_stop") { recordingError = error.localizedDescription }
     }
 
     func shutdown() async {
         shuttingDown = true
-        await stopActive(reason: "app_quit")
+        _ = await finishAll(recordings, reason: "app_quit")
         for pending in Array(requests.values) { _ = await pending.task.value }
     }
 
@@ -196,9 +208,9 @@ final class AgentCaptureService {
         case .recordingStatus(let id), .artifactsList(let id):
             return try JSONValue.encode(await status(id))
         case .recordingStop(let id):
-            if let active, active.id == id {
-                try active.origin.requireAgentOwnership()
-                return try JSONValue.encode(await finish(active, reason: "user_stop"))
+            if let recording = recordings.first(where: { $0.id == id }) {
+                try recording.origin.requireAgentOwnership()
+                return try JSONValue.encode(await finish(recording, reason: "user_stop"))
             }
             let session = try await sessions.load(id)
             try session.requireAgentOwnership()
@@ -269,12 +281,23 @@ final class AgentCaptureService {
     }
 
     private func start(_ selection: CaptureSelection, options: RecordingOptions, id: UUID, origin: CaptureOrigin = .agent) async throws -> CaptureSession {
-        if let active { throw AgentFailure(.busy, "Recording \(active.id.uuidString) owns the capture slot. Stop it before starting another.") }
+        // A manual recording runs alone. Agent recordings run together up to the limit.
+        let manual = origin == .human || recordings.contains { $0.origin == .human }
+        let limit = manual ? 1 : CaptureLimits().maxConcurrentRecordings
+        guard recordings.count < limit else {
+            let active = recordings.map(\.id.uuidString).joined(separator: ", ")
+            throw AgentFailure(.busy, origin == .human ? "Stop the active recording before you start a manual recording."
+                : manual ? "A manual recording is active. Retry after it ends."
+                : "\(limit) recordings are active, which is the limit. Stop one, then retry. Active sessions: \(active).")
+        }
+        guard !options.showClicks || ScreenRecorder.supportsClickRings else {
+            throw AgentFailure(.invalidRequest, "showClicks needs macOS 15 or later. Start the recording without it.")
+        }
         try requireCaptureAccess(origin: origin)
         recordingError = nil
-        recordingSnapshot = nil
+        ended = nil
         let recording = ActiveRecording(id: id, selection: selection, options: options, origin: origin)
-        active = recording
+        recordings.append(recording)
         let startup = Task { @MainActor in try await prepare(recording) }
         recording.startup = startup
         return try await startup.value
@@ -291,20 +314,20 @@ final class AgentCaptureService {
             artifact.source = target.target; artifact.selection = recording.selection
             session.artifacts.append(artifact)
             try await sessions.create(session)
-            recordingSnapshot = session
+            recording.snapshot = session
             let url = try await sessions.artifactURL(sessionID: session.id, artifactID: artifact.id, extension: "mp4")
             recording.partialURL = url
             try requireCaptureAccess(origin: recording.origin)
             guard recording.stopReason == nil else { throw AgentFailure(.interrupted, "Recording stopped before stream startup.") }
             let recorder = try ScreenRecorder(target: target, options: recording.options, url: url, onFailure: { [weak self, weak recording] error in
                 Task { @MainActor in
-                    guard let self, let recording, self.active === recording else { return }
+                    guard let self, let recording, self.holdsSlot(recording) else { return }
                     recording.failure = error
                     _ = try? await self.finish(recording, reason: error.code == .startupTimeout ? "startup_timeout" : "stream_error")
                 }
             }, onLimit: { [weak self, weak recording] reason in
                 Task { @MainActor in
-                    guard let self, let recording, self.active === recording else { return }
+                    guard let self, let recording, self.holdsSlot(recording) else { return }
                     _ = try? await self.finish(recording, reason: reason)
                 }
             })
@@ -314,7 +337,7 @@ final class AgentCaptureService {
                 session.state = .recording; session.startedAt = stats.startedAt
                 session.apply(stats)
             }
-            recordingSnapshot = session
+            recording.snapshot = session
             recording.monitor = Task { @MainActor in await monitor(recording) }
             return session
         } catch {
@@ -323,9 +346,9 @@ final class AgentCaptureService {
             if let recorder = recording.recorder { _ = try? await recorder.finish() }
             let failure = Self.failure(error), reason = recording.stopReason ?? "startup_failed"
             if let session = try? await sessions.update(recording.id, { $0.failRecording(failure, reason: reason) }) {
-                recordingSnapshot = session
+                recording.snapshot = session
             }
-            if active === recording, recording.finalization == nil { active = nil }
+            if recording.finalization == nil { release(recording) }
             throw error
         }
     }
@@ -344,7 +367,7 @@ final class AgentCaptureService {
                 var session = try await sessions.update(recording.id) { session in
                     session.state = .finalizing; session.stopReason = reason
                 }
-                recordingSnapshot = session
+                recording.snapshot = session
                 let video = try await recorder.finish()
                 if let failure = recording.failure { throw failure }
                 let size = try await sessions.byteCount(at: partial)
@@ -360,19 +383,25 @@ final class AgentCaptureService {
                     session.artifacts[index].durationSeconds = video.duration
                     session.apply(video.statistics)
                     session.state = .completed; session.endedAt = Date(); session.stopReason = reason
+                    // The video is complete without captions, so a caption failure does not fail the recording.
+                    if let started = session.startedAt,
+                       let text = SessionCaptions.subRip(markers: session.markers, startedAt: started, videoSeconds: video.duration),
+                       let captions = try? CaptureSessions.publishCaptions(text, beside: published.0) {
+                        session.artifacts[index].captionsPath = captions.path
+                    }
                 }
-                recordingSnapshot = session
-                if active === recording { active = nil }
+                recording.snapshot = session
+                release(recording)
                 return session
             } catch {
                 if let recorder = recording.recorder { _ = try? await recorder.finish() }
                 let failure = Self.failure(error)
                 if let session = try? await sessions.update(recording.id, { $0.failRecording(failure, reason: reason) }) {
-                    recordingSnapshot = session
-                    if active === recording { active = nil }
+                    recording.snapshot = session
+                    release(recording)
                     return session
                 }
-                if active === recording { active = nil }
+                release(recording)
                 throw error
             }
         }
@@ -382,9 +411,9 @@ final class AgentCaptureService {
 
     private func monitor(_ recording: ActiveRecording) async {
         var ticks = 0
-        while !Task.isCancelled, active === recording, recording.finalization == nil {
+        while !Task.isCancelled, holdsSlot(recording), recording.finalization == nil {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-            guard !Task.isCancelled, active === recording, recording.finalization == nil else { return }
+            guard !Task.isCancelled, holdsSlot(recording), recording.finalization == nil else { return }
             ticks += 1
             do {
                 guard recording.origin == .human || enabled else { _ = try await finish(recording, reason: "access_revoked"); return }
@@ -394,7 +423,7 @@ final class AgentCaptureService {
                     _ = try await targets.resolve(recording.selection, recording: true)
                     if let stats, var session = try? await sessions.load(recording.id) {
                         session.apply(stats)
-                        recordingSnapshot = session
+                        recording.snapshot = session
                     }
                 }
             } catch {
@@ -411,11 +440,22 @@ final class AgentCaptureService {
 
     private func status(_ id: UUID) async throws -> CaptureSession {
         var session = try await sessions.load(id)
-        if let active, active.id == id, let stats = await active.recorder?.statistics() { session.apply(stats) }
+        if let stats = await recordings.first(where: { $0.id == id })?.recorder?.statistics() { session.apply(stats) }
         return session
     }
-    private func stopActive(reason: String) async {
-        if let active { _ = try? await finish(active, reason: reason) }
+    /// Stops the recordings. They finalize at the same time. The results have the order of `list`.
+    private func finishAll(_ list: [ActiveRecording], reason: String) async -> [Result<CaptureSession, Error>] {
+        let tasks = list.map { recording in Task { @MainActor in try await self.finish(recording, reason: reason) } }
+        var results: [Result<CaptureSession, Error>] = []
+        for task in tasks { results.append(await task.result) }
+        return results
+    }
+    private func holdsSlot(_ recording: ActiveRecording) -> Bool { recordings.contains { $0 === recording } }
+    /// Frees the slot of a recording and keeps its last state for the windows.
+    private func release(_ recording: ActiveRecording) {
+        guard let index = recordings.firstIndex(where: { $0 === recording }) else { return }
+        recordings.remove(at: index)
+        ended = recording.snapshot
     }
     private func requireCaptureAccess(origin: CaptureOrigin = .agent) throws {
         guard !shuttingDown else { throw AgentFailure(.interrupted, "ShareX is stopping capture for maintenance or quit.") }
@@ -423,7 +463,8 @@ final class AgentCaptureService {
         guard CGPreflightScreenCaptureAccess() else { throw AgentFailure(.permissionDenied, "Grant ShareX Screen Recording permission in System Settings.") }
     }
     private func updateSnapshot(_ session: CaptureSession) {
-        if recordingSnapshot?.id == session.id { recordingSnapshot = session }
+        if let recording = recordings.first(where: { $0.id == session.id }) { recording.snapshot = session }
+        else if ended?.id == session.id { ended = session }
     }
     private static func failure(_ error: Error, defaultCode: AgentErrorCode = .captureFailed) -> AgentFailure {
         error as? AgentFailure ?? AgentFailure(defaultCode, error.localizedDescription)

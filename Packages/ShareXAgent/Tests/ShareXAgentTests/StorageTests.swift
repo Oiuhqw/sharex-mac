@@ -16,8 +16,9 @@ struct StorageTests {
             return
         }
         #expect(fields["storage"] == JSONValue.object(["sessionCount": .number(3), "sessionLimit": .number(2048), "unreadableSessions": .number(2)]))
-        let expectedKeys: Set<String> = ["protocolVersion", "access", "operations", "limits", "sessionRoot", "coordinateSpace", "targetChangePolicy", "storage"]
+        let expectedKeys: Set<String> = ["protocolVersion", "access", "operations", "limits", "sessionRoot", "activeSessionIDs", "coordinateSpace", "targetChangePolicy", "storage"]
         #expect(Set(fields.keys) == expectedKeys)
+        #expect(fields["activeSessionIDs"] == JSONValue.array([]))
         #expect(fields["access"] == JSONValue.object(["enabled": .bool(false), "screenRecordingGranted": .bool(true)]))
         #expect(fields["sessionRoot"] == JSONValue.string("/tmp/sessions"))
         #expect(fields["operations"] == JSONValue.array(AgentOperation.allCases.map { JSONValue.string($0.rawValue) }))

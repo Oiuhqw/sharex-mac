@@ -16,6 +16,28 @@ public enum CaptureGeometry {
         }
     }
 
+    /// The display that holds the largest part of a window, and that part as a region of the display.
+    /// The frames use global points with a top-left origin. The region uses whole points and stays inside the
+    /// display, so `validate(region:target:)` accepts it.
+    public static func placement(of window: CaptureRegion, on displays: [(token: String, frame: CaptureRegion)])
+        -> (display: String, region: CaptureRegion)? {
+        func finite(_ frame: CaptureRegion) -> Bool { [frame.x, frame.y, frame.width, frame.height].allSatisfy(\.isFinite) }
+        guard finite(window) else { return nil }
+        var best: (display: String, region: CaptureRegion)?
+        for display in displays where finite(display.frame) {
+            let left = max(0, (window.x - display.frame.x).rounded(.down))
+            let top = max(0, (window.y - display.frame.y).rounded(.down))
+            let right = min(display.frame.width.rounded(.down), (window.x + window.width - display.frame.x).rounded(.up))
+            let bottom = min(display.frame.height.rounded(.down), (window.y + window.height - display.frame.y).rounded(.up))
+            guard right > left, bottom > top else { continue }
+            let region = CaptureRegion(x: left, y: top, width: right - left, height: bottom - top)
+            if best.map({ $0.region.width * $0.region.height < region.width * region.height }) ?? true {
+                best = (display.token, region)
+            }
+        }
+        return best
+    }
+
     public static func recordingSize(widthPixels: Int, heightPixels: Int) throws -> CapturePixelSize {
         guard widthPixels > 0, heightPixels > 0 else { throw AgentFailure(.invalidRequest, "The capture dimensions must be positive.") }
         let limits = CaptureLimits()

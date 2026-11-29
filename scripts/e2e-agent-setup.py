@@ -323,7 +323,7 @@ class Run(NATIVE.Run):
             self.cli("recording.status", {"sessionID": started["id"]}, error="disabled")
             ended = self.read_terminal(started["id"])
             self.check_terminal(ended, "access_revoked")
-            require(not self.cli("capabilities").get("activeSessionID"), "Revocation left an active recording slot.")
+            require(self.cli("capabilities").get("activeSessionIDs") == [], "Revocation left an active recording.")
             step["sessionID"] = ended["id"]
             self.screenshot("agents-revoked")
         with self.evidence.step("restore_enabled_for_native_media_evaluation") as step:

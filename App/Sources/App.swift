@@ -116,7 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         record.isEnabled = !maintenance.frozen
         menu.addItem(record)
         if agent.isRecording {
-            let title = agent.recordingOrigin == .human ? "Stop Recording" : "Stop Agent Recording"
+            let title = agent.recordingOrigin == .human ? "Stop Recording"
+                : agent.recordingCount > 1 ? "Stop \(agent.recordingCount) Agent Recordings" : "Stop Agent Recording"
             let stop = item(title, #selector(stopAgentRecording))
             stop.isEnabled = agent.recordingState != .finalizing && !maintenance.frozen
             menu.addItem(stop)

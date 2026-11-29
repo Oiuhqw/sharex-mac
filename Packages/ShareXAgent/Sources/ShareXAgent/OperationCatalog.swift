@@ -36,25 +36,27 @@ public enum OperationCatalog {
             description = "Read agent access, capture permission, operations, and resource limits without prompting."
             required = []
         case .targetsList:
-            description = "List current display and window target tokens. Tokens expire when the app restarts or the target changes."
+            description = "List current display and window target tokens. Tokens expire when the app restarts or the target changes. A window target also gives display and displayRegion: the display that it is on and the rectangle that it covers there."
             required = []
         case .screenshot:
             description = "Save a PNG of a display, window, or display region. Optional sessionID adds a checkpoint to a session."
             properties = selectionProperties.merging(sessionProperties) { first, _ in first }; required = ["target"]
         case .recordingStart:
-            description = "Start silent H.264 MP4 recording. Returns after the writer accepts the first complete frame."
+            description = "Start silent H.264 MP4 recording. Returns after the writer accepts the first complete frame. A window target records that window only, without its menus, pop-ups, and dialogs, and a window resize stops the recording. To record what a person sees, use the window's display as target and its displayRegion as region. Up to \(limits.maxConcurrentRecordings) recordings can run at one time."
             properties = selectionProperties.merging([
                 "fps": number(1, 60, integer: true), "maxDurationSeconds": number(1, Double(limits.maxDurationSeconds)),
-                "maxBytes": number(1_048_576, Double(limits.maxRecordingBytes), integer: true)
+                "maxBytes": number(1_048_576, Double(limits.maxRecordingBytes), integer: true),
+                "showClicks": .object(["type": .string("boolean"), "default": .bool(false),
+                    "description": .string("Draw a ring at each click of the real mouse. Needs macOS 15 or later. A browser or device driver does not use the real mouse.")])
             ]) { first, _ in first }; required = ["target"]
         case .recordingStatus:
             description = "Read recording state, accepted and dropped frames, artifacts, and failure details."
             properties = sessionProperties; required = ["sessionID"]
         case .recordingStop:
-            description = "Stop and finalize a recording. Completion requires a readable video and a committed manifest."
+            description = "Stop and finalize a recording. Completion requires a readable video and a committed manifest. When the session has markers, the recording artifact gives captionsPath, a subtitle file next to the video."
             properties = sessionProperties; required = ["sessionID"]
         case .sessionMark:
-            description = "Append a named step or reported test outcome. Test outcome does not change capture completion."
+            description = "Append a named step or reported test outcome. Test outcome does not change capture completion. A marker added during a recording becomes a caption at that time in the video's subtitle file."
             properties = sessionProperties.merging([
                 "label": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(512)]),
                 "outcome": .object(["type": .string("string"), "enum": .array(["passed", "failed", "unknown"].map(JSONValue.string))])
@@ -109,7 +111,8 @@ public enum OperationCatalog {
             let defaults = RecordingOptions()
             return .recordingStart(try selection(), RecordingOptions(fps: Int(numeric("fps", default: Double(defaults.fps))),
                 maxDurationSeconds: numeric("maxDurationSeconds", default: defaults.maxDurationSeconds),
-                maxBytes: Int64(numeric("maxBytes", default: Double(defaults.maxBytes)))))
+                maxBytes: Int64(numeric("maxBytes", default: Double(defaults.maxBytes))),
+                showClicks: args["showClicks"] == .bool(true)))
         case .recordingStatus: return .recordingStatus(try sessionID())
         case .recordingStop: return .recordingStop(try sessionID())
         case .sessionMark:
