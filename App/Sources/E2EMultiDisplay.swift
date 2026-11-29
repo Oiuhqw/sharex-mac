@@ -240,6 +240,7 @@ enum E2EMultiDisplay {
         await sparseAndScale()
         await coordinatorFullscreen()
         await E2ELastRegion.run()
+        await E2EDisplayRecovery.run()
         E2E.record("multidisplay-separate-spaces-physical-input", false,
                    ["note": "Virtual displays and native window events do not prove physical mouse routing or separate Spaces."], status: "unverifiable")
     }

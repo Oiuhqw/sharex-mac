@@ -6,11 +6,16 @@ struct FrozenScreen {
     let screen: NSScreen
     let displayID: CGDirectDisplayID
     let image: CGImage
+    /// The geometry that the image was captured for. A later change of the display must not change these values,
+    /// because the layout check compares them with the current display.
     let frame: CGRect
     let scale: CGFloat
+    init(screen: NSScreen, displayID: CGDirectDisplayID, image: CGImage, frame: CGRect, scale: CGFloat) {
+        self.screen = screen; self.displayID = displayID; self.image = image; self.frame = frame; self.scale = scale
+    }
+    /// For an image that was made for the display's current geometry, with no suspension since.
     init(screen: NSScreen, displayID: CGDirectDisplayID, image: CGImage) {
-        self.screen = screen; self.displayID = displayID; self.image = image
-        frame = screen.frame; scale = screen.backingScaleFactor
+        self.init(screen: screen, displayID: displayID, image: image, frame: screen.frame, scale: screen.backingScaleFactor)
     }
 }
 
@@ -31,10 +36,11 @@ struct WindowShot {
 }
 
 enum CaptureError: LocalizedError {
-    case noDisplays, noPermission, windowGone, imageTooLarge, captureFailed(String)
+    case noDisplays, noPermission, windowGone, imageTooLarge, layoutChanged, captureFailed(String)
     var errorDescription: String? {
         switch self {
         case .noDisplays: "No displays found."
+        case .layoutChanged: "The display layout did not stop changing. Start a new capture when the displays are stable."
         case .noPermission: "Screen Recording permission is off."
         case .windowGone: "The window closed before it could be captured."
         case .imageTooLarge: "This capture exceeds the 64 megapixel image limit. Select a smaller area or fewer displays."
@@ -131,6 +137,8 @@ enum ScreenCapture {
     }
 
     /// Freezes the given screens. Our own windows are excluded from the frame.
+    /// A screen that ScreenCaptureKit does not list has no tile in the result. The caller compares the result with
+    /// the screens that it requested and decides to try again.
     static func freeze(_ screens: [NSScreen], showCursor: Bool) async throws -> [FrozenScreen] {
         #if SHAREX_E2E
         let maximumPixels = min(Imaging.maximumPixels, e2eCapturePixelLimit ?? Imaging.maximumPixels)
@@ -169,7 +177,8 @@ enum ScreenCapture {
             guard let display = content.displays.first(where: { $0.displayID == id }) else { continue }
             let filter = SCContentFilter(display: display, excludingApplications: ours, exceptingWindows: [])
             let config = baseConfig(showCursor: showCursor)
-            let scale = screen.backingScaleFactor
+            // Read before the capture suspends. A display that changes during the capture then fails the layout check.
+            let frame = screen.frame, scale = screen.backingScaleFactor
             guard let dimensions = Imaging.pixelDimensions(size: CGSize(width: display.width, height: display.height), scale: scale),
                   let bytes = Imaging.allocationBytes(width: dimensions.width, height: dimensions.height),
                   bytes <= maximumPixels * 4 - retained else { throw CaptureError.imageTooLarge }
@@ -178,7 +187,7 @@ enum ScreenCapture {
             do {
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                 try admit(image, retained: &retained)
-                out.append(FrozenScreen(screen: screen, displayID: id, image: image))
+                out.append(FrozenScreen(screen: screen, displayID: id, image: image, frame: frame, scale: scale))
             } catch { throw mapped(error) }
         }
         if out.isEmpty { throw CaptureError.noDisplays }
