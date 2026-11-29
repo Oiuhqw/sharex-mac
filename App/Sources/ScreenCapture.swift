@@ -194,7 +194,12 @@ enum ScreenCapture {
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                 try admit(image, retained: &retained)
                 out.append(FrozenScreen(screen: screen, displayID: id, image: image, frame: frame, scale: scale))
-            } catch { throw mapped(error) }
+            } catch {
+                // ScreenCaptureKit fails when a display goes away or changes mode during the capture. That is a
+                // change of the layout, which the caller absorbs, and not a failure to report.
+                if !currentDisplays().contains(.init(id: id, frame: frame, scale: scale)) { throw CaptureError.layoutChanged }
+                throw mapped(error)
+            }
         }
         if out.isEmpty { throw CaptureError.noDisplays }
         return out

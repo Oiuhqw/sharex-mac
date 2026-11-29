@@ -271,6 +271,8 @@ private final class CaptureVideoWriter: NSObject, SCStreamOutput, SCStreamDelega
         let frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
         let endPTS = max(CMTimeAdd(firstPTS, CMTime(seconds: endingDuration ?? 0, preferredTimescale: 600)),
                          CMTimeAdd(CMSampleBufferGetPresentationTimeStamp(lastSample), frameDuration))
+        // No source frame arrived between the last one and the stop, so that time is a gap of the source too.
+        longestSourceGap = max(longestSourceGap, CMTimeGetSeconds(CMTimeSubtract(endPTS, lastSourcePTS ?? firstPTS)))
         var timing = CMSampleTimingInfo(duration: frameDuration, presentationTimeStamp: endPTS, decodeTimeStamp: .invalid)
         var endingSample: CMSampleBuffer?
         guard CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: lastSample,

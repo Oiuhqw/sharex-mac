@@ -77,8 +77,8 @@ import Testing
     #expect(success.replayed == success)
 }
 
-@Test func transportAndCaptureCausesHaveSeparateCodes() {
-    // A lost connection and a stopped capture ask for opposite actions, so they must not share a code.
+@Test func errorCodesKeepTheirWireNames() {
+    // Clients and the guide match on these strings, so a rename is a protocol change.
     let codes: [AgentErrorCode] = [.interrupted, .startupTimeout, .unavailable, .connectionLost, .timeout]
-    #expect(Set(codes.map(\.rawValue)) == ["interrupted", "startup_timeout", "unavailable", "connection_lost", "timeout"])
+    #expect(codes.map(\.rawValue) == ["interrupted", "startup_timeout", "unavailable", "connection_lost", "timeout"])
 }

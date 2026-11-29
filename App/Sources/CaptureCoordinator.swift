@@ -90,8 +90,8 @@ final class CaptureCoordinator {
         let style: CaptureStyle
         let preset: OverlayController.Preset?
         let frozen: [FrozenScreen]
-        /// The displays that the style covers and that have no tile.
-        let missing: Set<CGDirectDisplayID>
+        /// The displays of the desktop that have no tile. Nil when the style selects its own displays.
+        let missing: Set<CGDirectDisplayID>?
     }
 
     /// The pauses between the tries of one capture. Together they stay below one second.
@@ -106,18 +106,21 @@ final class CaptureCoordinator {
         for pause in Self.settlePauses {
             do {
                 let capture = try await freezeOnce(for: requested, showCursor: showCursor)
-                if capture.missing.isSubset(of: unavailableDisplays) {
-                    unavailableDisplays = capture.missing
+                guard let missing = capture.missing else { return capture }
+                if missing.isSubset(of: unavailableDisplays) {
+                    unavailableDisplays = missing
                     return capture
                 }
             } catch CaptureError.layoutChanged {} catch CaptureError.noDisplays {}
             try await Task.sleep(for: pause)
         }
         let capture = try await freezeOnce(for: requested, showCursor: showCursor)
-        if !capture.missing.isEmpty {
-            Log.capture.error("\(capture.missing.count) display(s) stayed unavailable for capture; the capture continues without them")
+        if let missing = capture.missing {
+            if !missing.isEmpty {
+                Log.capture.error("\(missing.count) display(s) stayed unavailable for capture; the capture continues without them")
+            }
+            unavailableDisplays = missing
         }
-        unavailableDisplays = capture.missing
         return capture
     }
 
@@ -165,7 +168,7 @@ final class CaptureCoordinator {
         // Every other style covers the full desktop.
         let coversSelection = style == .activeMonitor || style == .lastRegion
         let desktop = Set(ScreenCapture.currentDisplays().map(\.id))
-        let missing: Set<CGDirectDisplayID> = coversSelection ? [] : desktop.subtracting(frozen.map(\.displayID))
+        let missing: Set<CGDirectDisplayID>? = coversSelection ? nil : desktop.subtracting(frozen.map(\.displayID))
         return DisplayCapture(style: style, preset: preset, frozen: frozen, missing: missing)
     }
 
