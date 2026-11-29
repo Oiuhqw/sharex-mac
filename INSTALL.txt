@@ -130,3 +130,16 @@ are not part of the downloadable 0.2.1 package. Maintenance can reset this app's
 Screen Recording permission and quit, or review and uninstall this exact copy.
 Both actions preserve screenshots and all AgentSessions evidence. See
 docs/RECORDING-AND-MAINTENANCE.md in the repository before using these controls.
+
+The source branch also changes these behaviors:
+- A capture that meets a display change captures again by itself. It includes
+  every display and shows no error for a change that settles in one second.
+- The magnifier counts the pixels of the display under the pointer when the
+  displays have different scales.
+- A failed agent reply has a retry value, same_request_id or new_request_id.
+  It names the request ID to use when the agent tries again.
+- Agent error codes each name one cause. A lost connection is connection_lost,
+  a late reply is timeout, and an app that cannot be reached is unavailable.
+  These three used the codes interrupted and startup_timeout before.
+- A recording reports longestSourceGapSeconds, the longest time in which macOS
+  delivered no new frame.

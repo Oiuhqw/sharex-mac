@@ -673,8 +673,10 @@ class Run:
         if kind == "recording":
             require(isinstance(source_gap, (int, float)) and not isinstance(source_gap, bool) and source_gap >= 0
                     and "longestSourceGapSeconds" in session, "Recording does not report the longest gap of its source.")
+        # A still window gives sparse frames by design, and its proof replaces the gap limit.
+        frame_gap = FRAME_GAP_LIMIT if static_window is not None else frame_gap_limit(source_gap, fps)
         expected = media_expectation(self.geometry, target, mode, kind, stages, minimum, maximum, fps=fps,
-                                     static_window=static_window, frame_gap=frame_gap_limit(source_gap, fps))
+                                     static_window=static_window, frame_gap=frame_gap)
         expected_path = self.evidence.path("media-expectation", "json")
         write_json(expected_path, expected)
         media = Path(artifact["path"])

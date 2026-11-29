@@ -20,6 +20,13 @@ The source branch adds manual recording and maintenance controls. These features
 
 Choose **Record Screen…** from the menu, select a display or window, and start a silent MP4 recording. Agent access can stay off. Settings > Maintenance can reset Screen Recording permission and quit, or review and uninstall the exact running app. Both actions preserve capture files. See [recording and maintenance](docs/RECORDING-AND-MAINTENANCE.md).
 
+The source branch also changes capture and agent behavior:
+
+- A capture that meets a display change captures again by itself. It includes every display and shows no error for a change that settles in one second.
+- The magnifier counts the pixels of the display under the pointer when the displays have different scales.
+- A failed agent reply has a `retry` value that names the request ID to use next. Each agent error code names one cause. See the [agent capture guide](docs/AGENT-CAPTURE.md#retry-a-request).
+- A recording reports `longestSourceGapSeconds`, the longest time in which macOS delivered no new frame.
+
 ## Capture and edit
 
 Open the camera icon in the menu bar and choose a capture command. ShareX has eight capture modes: Region, Freehand, Window, Active Window, Monitor, Active Monitor, Fullscreen, and Last Region.
