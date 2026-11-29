@@ -24,8 +24,18 @@ public enum AgentInstallation {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw AgentFailure(.storageFailed, "The ShareX app executable is unavailable. Move ShareX to Applications and reopen it.")
         }
-        var dirFD = try InstallationPaths.openDirectory(home)
+        guard home.isFileURL, home.path.hasPrefix("/"), !home.path.utf8.contains(0) else {
+            throw AgentFailure(.storageFailed, "Installation paths must be absolute local paths.")
+        }
+        var dirFD = open(home.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dirFD >= 0 else {
+            throw AgentFailure(.storageFailed, "CLI folders must be real directories owned by this user and not writable by other users: \(home.path)")
+        }
         defer { close(dirFD) }
+        var homeInfo = stat()
+        guard fstat(dirFD, &homeInfo) == 0, InstallationPaths.isPrivateUserDirectory(homeInfo) else {
+            throw AgentFailure(.storageFailed, "CLI folders must be real directories owned by this user and not writable by other users: \(home.path)")
+        }
         var currentPath = home
         for name in [".local", "bin"] {
             currentPath = currentPath.appendingPathComponent(name, isDirectory: true)
