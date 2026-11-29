@@ -138,14 +138,16 @@ private final class AccessibilityDriver {
     }
 
     /// One click of the real left mouse button at a point in global screen coordinates.
-    func click(_ point: CGPoint) throws {
+    /// - Parameter hold: The time between the press and the release of the button.
+    func click(_ point: CGPoint, hold: TimeInterval = 0) throws {
         guard CGPreflightPostEventAccess() else { throw GateError.blocked("Event posting permission is missing for a mouse click.") }
         let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp]
         let events = types.compactMap {
             CGEvent(mouseEventSource: nil, mouseType: $0, mouseCursorPosition: point, mouseButton: .left)
         }
         guard events.count == types.count else { throw GateError.failed("Could not create the mouse click events.") }
-        for event in events {
+        for (event, type) in zip(events, types) {
+            if type == .leftMouseUp, hold > 0 { Thread.sleep(forTimeInterval: hold) }
             event.flags = []
             event.setIntegerValueField(.mouseEventClickState, value: 1)
             event.post(tap: .cghidEventTap)
@@ -331,7 +333,9 @@ private enum Main {
                 case "click":
                     guard let x = options["--x"].flatMap(Double.init), let y = options["--y"].flatMap(Double.init),
                           x.isFinite, y.isFinite else { throw GateError.failed("--x and --y must be finite screen coordinates.") }
-                    try ax.click(CGPoint(x: x, y: y))
+                    let hold = options["--hold"].flatMap(Double.init) ?? 0
+                    guard (0...5).contains(hold) else { throw GateError.failed("--hold must be from 0 to 5 seconds.") }
+                    try ax.click(CGPoint(x: x, y: y), hold: hold)
                 default: throw GateError.failed("Unknown action \(action).")
                 }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.15))

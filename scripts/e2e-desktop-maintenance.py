@@ -363,13 +363,17 @@ class Run(SETUP.Run):
             self.control("mode", mode="static")
             self.control("front", floating=True)
             frames = {}
-            for show in (False, True):
+            # The first two cases hold the button for 0.4 seconds, and their results are required. The last two cases
+            # are observations: a press and release at the same instant, and a click with the pointer in the video.
+            for label, show, cursor, hold in (("withoutClickRings", False, False, 0.4), ("withClickRings", True, False, 0.4),
+                                              ("withClickRingsAndNoHold", True, False, 0),
+                                              ("withClickRingsAndPointer", True, True, 0.4)):
                 started = self.cli("recording.start", {"target": window["display"], "region": region, "fps": 30,
-                                                       "maxDurationSeconds": 20, "showClicks": show})
+                                                       "maxDurationSeconds": 20, "showClicks": show, "includeCursor": cursor})
                 time.sleep(1)
                 still = self.control("observe")
                 before = self.cli("recording.status", {"sessionID": started["id"]})["acceptedFrames"]
-                self.helper("click", x=point[0], y=point[1])
+                self.helper("click", x=point[0], y=point[1], hold=hold)
                 time.sleep(1.5)
                 after = self.cli("recording.status", {"sessionID": started["id"]})["acceptedFrames"]
                 unchanged = self.control("observe")
@@ -379,12 +383,14 @@ class Run(SETUP.Run):
                 require(still["mode"] == "static" and all(unchanged[key] == still[key] for key in ("mode", "draws", "tick", "stage")),
                         "The fixture changed its picture during the click check.")
                 self.validate_manifest(ended)
-                frames[show] = after - before
+                frames[label] = after - before
             self.control("mode", mode="animated")
             self.control("front", floating=False)
-            step["framesAfterClick"] = {"withoutClickRings": frames[False], "withClickRings": frames[True]}
-            require(frames[False] == 0, f"A click changed {frames[False]} frames of a recording that has no click rings.")
-            require(frames[True] >= 2, f"A real mouse click drew no ring into a recording with showClicks: {frames[True]} frames.")
+            step["framesAfterClick"] = frames
+            require(frames["withoutClickRings"] == 0,
+                    f"A click changed {frames['withoutClickRings']} frames of a recording that has no click rings.")
+            require(frames["withClickRings"] >= 2,
+                    f"A real mouse click drew no ring into a recording with showClicks: {frames}.")
             self.enable_agents(False)
 
     def maintenance_snapshot(self, include_evidence=True):
