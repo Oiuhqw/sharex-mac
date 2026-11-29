@@ -143,3 +143,7 @@ The source branch also changes these behaviors:
   These three used the codes interrupted and startup_timeout before.
 - A recording reports longestSourceGapSeconds, the longest time in which macOS
   delivered no new frame.
+- Agents can record a click-through. A window target gives the display region
+  that it covers, markers become a caption file next to the video, real mouse
+  clicks can show as rings, and up to four agent recordings run at one time.
+- capabilities gives the list activeSessionIDs in place of activeSessionID.
